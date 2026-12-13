@@ -1,6 +1,7 @@
 import {
   CreateStartUpPageContainer, DeviceConnectType, type EvenAppBridge,
   ImageContainerProperty, ImageRawDataUpdate, ImageRawDataUpdateResult,
+  ListContainerProperty, ListItemContainerProperty,
   OsEventTypeList as Event, RebuildPageContainer, StartUpPageCreateResult,
   TextContainerProperty, waitForEvenAppBridge
 } from '@evenrealities/even_hub_sdk'
@@ -11,7 +12,7 @@ const tiles = Array.from({ length: 4 }, (_, index) => new ImageContainerProperty
   width: 288, height: 144, xPosition: index % 2 * 288, yPosition: Math.floor(index / 2) * 144
 }))
 
-const layout = {
+const imageLayout = {
   containerTotalNum: 5, imageObject: tiles,
   textObject: [new TextContainerProperty({
     containerID: 1, containerName: 'touch', zOrderIndex: 1, content: ' ',
@@ -19,11 +20,32 @@ const layout = {
   })]
 }
 
-type Action = 'tap' | 'back' | 'hold' | 'release' | 'cancel' | 1 | -1
+function listLayout(title: string, items: string[]) {
+  const safeItems = items.slice(0, 20).map(item => item.slice(0, 60))
+  return {
+    containerTotalNum: 2,
+    textObject: [new TextContainerProperty({
+      containerID: 1, containerName: 'title', zOrderIndex: 1, content: title.slice(0, 48),
+      xPosition: 0, yPosition: 0, width: 576, height: 42, isEventCapture: 0
+    })],
+    listObject: [new ListContainerProperty({
+      containerID: 2, containerName: 'menu', zOrderIndex: 2,
+      xPosition: 0, yPosition: 44, width: 576, height: 244, isEventCapture: 1,
+      itemContainer: new ListItemContainerProperty({
+        itemCount: safeItems.length, itemWidth: 560, isItemSelectBorderEn: 1, itemName: safeItems
+      })
+    })]
+  }
+}
+
+export type Action = 'tap' | 'back' | 'hold' | 'release' | 'cancel' | 1 | -1 | { select: number }
+type Target = { kind: 'image', frame: HTMLCanvasElement } | { kind: 'list', title: string, items: string[] }
 
 export function glasses(status: (text: string, ready: boolean) => void, gesture: (action: Action) => void) {
   let bridge: EvenAppBridge | undefined
-  let latest: HTMLCanvasElement | undefined
+  let latest: Target | undefined
+  let current: Target | undefined
+  let layoutMode: 'none' | 'image' | 'list' = 'none'
   let busy = false
   let connected = true
   let active = true
@@ -39,34 +61,48 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
     return true
   }
 
-  // Drain a single latest-frame slot. Finish each set of tiles before starting the next.
+  async function applyPage(host: EvenAppBridge, config: object) {
+    if (!created) {
+      const result = await host.createStartUpPageContainer(new CreateStartUpPageContainer(config))
+      if (result !== StartUpPageCreateResult.success) throw Error('G2 setup failed')
+      created = true
+    } else {
+      if (!await host.rebuildPageContainer(new RebuildPageContainer(config))) throw Error('Rebuild failed')
+    }
+    sent.fill(undefined)
+  }
+
   async function flush() {
     if (!bridge || busy || !connected || !active || !latest || retry !== undefined) return
     busy = true
     const host = bridge
     const watchdog = window.setTimeout(() => status('G2 stalled · reopen in Even Hub', false), 15000)
     try {
-      if (!created) {
-        const result = await host.createStartUpPageContainer(new CreateStartUpPageContainer(layout))
-        if (result !== StartUpPageCreateResult.success) throw Error('G2 setup failed')
-        created = true
-      } else if (rebuild) {
-        if (!await host.rebuildPageContainer(new RebuildPageContainer(layout))) throw Error('Rebuild failed')
-        sent.fill(undefined)
-      }
-      rebuild = false
-      const tile = canvas(288, 144)
-      const context = tile.getContext('2d')!
-      while (latest && connected && active && !rebuild) {
-        const frame = latest
+      while (latest && connected && active) {
+        const target = latest
         latest = undefined
+        if (target.kind === 'list') {
+          await applyPage(host, listLayout(target.title, target.items))
+          layoutMode = 'list'
+          rebuild = false
+          if (connected && active && !latest) status('G2 · menu', true)
+          continue
+        }
+        if (!created || rebuild || layoutMode !== 'image') {
+          await applyPage(host, imageLayout)
+          layoutMode = 'image'
+          rebuild = false
+        }
+        const encoded = await Promise.all(tiles.map(async part => {
+          const tile = canvas(288, 144)
+          tile.getContext('2d')!.drawImage(target.frame, part.xPosition!, part.yPosition!, 288, 144, 0, 0, 288, 144)
+          return new Uint8Array(await (await png(tile)).arrayBuffer())
+        }))
         for (let i = 0; i < tiles.length; i++) {
-          // Preempt remaining tiles if a newer frame arrived (e.g. rapid swiping).
           if (!connected || !active || rebuild || latest) break
-          const part = tiles[i]
-          context.drawImage(frame, part.xPosition!, part.yPosition!, 288, 144, 0, 0, 288, 144)
-          const bytes = new Uint8Array(await (await png(tile)).arrayBuffer())
+          const bytes = encoded[i]
           if (sameBytes(sent[i], bytes)) continue
+          const part = tiles[i]
           const result = await host.updateImageRawData(new ImageRawDataUpdate({
             containerID: part.containerID, containerName: part.containerName, imageData: bytes
           }))
@@ -85,14 +121,19 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
     } finally {
       clearTimeout(watchdog)
       busy = false
-      if (latest && connected && active && rebuild) void flush()
+      if (latest && connected && active) void flush()
     }
   }
 
-  let current: HTMLCanvasElement | undefined
   function refresh() {
     latest = current
     void flush()
+  }
+
+  function emitBack() {
+    if (Date.now() - lastBack < 300) return
+    lastBack = Date.now()
+    gesture('back')
   }
 
   async function connect() {
@@ -113,21 +154,24 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
       }
     })
     host.onEvenHubEvent(event => {
+      if (event.listEvent) {
+        const type = event.listEvent.eventType ?? Event.CLICK_EVENT
+        if (type === Event.CLICK_EVENT) {
+          gesture({ select: event.listEvent.currentSelectItemIndex ?? 0 })
+        } else if (type === Event.DOUBLE_CLICK_EVENT) {
+          emitBack()
+        }
+        return
+      }
       const input = event.sysEvent ?? event.textEvent
       if (!input) return
-      // Protobuf omits default enum ordinal 0 (CLICK_EVENT) on both sysEvent and textEvent.
       switch (input.eventType ?? Event.CLICK_EVENT) {
         case Event.SCROLL_TOP_EVENT: gesture(-1); break
         case Event.SCROLL_BOTTOM_EVENT: gesture(1); break
         case Event.CLICK_EVENT: gesture('tap'); break
         case Event.LONG_PRESS_EVENT: gesture('hold'); break
         case Event.LONG_PRESS_RELEASE_EVENT: gesture('release'); break
-        case Event.DOUBLE_CLICK_EVENT:
-          // Some hosts emit both sysEvent and textEvent for one double-tap.
-          if (Date.now() - lastBack < 300) break
-          lastBack = Date.now()
-          gesture('back')
-          break
+        case Event.DOUBLE_CLICK_EVENT: emitBack(); break
         case Event.FOREGROUND_EXIT_EVENT:
         case Event.SYSTEM_EXIT_EVENT:
         case Event.ABNORMAL_EXIT_EVENT:
@@ -150,7 +194,11 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
   return {
     get bridge() { return bridge },
     show(frame: HTMLCanvasElement) {
-      current = frame
+      current = { kind: 'image', frame }
+      refresh()
+    },
+    showList(title: string, items: string[]) {
+      current = { kind: 'list', title, items }
       refresh()
     }
   }

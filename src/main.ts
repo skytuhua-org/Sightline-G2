@@ -20,6 +20,17 @@ import { voiceSearch } from './voice.ts'
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const symbol = element<HTMLSelectElement>('symbol')
+const zoomSelect = element<HTMLSelectElement>('zoom')
+const zoomLevels = [
+  [6, '6 bars · Ultra close'],
+  [12, '12 bars · Close'],
+  [24, '24 bars · Default'],
+  [36, '36 bars · Wide'],
+  [48, '48 bars · Full']
+] as const
+for (const [count, label] of zoomLevels) zoomSelect.add(new Option(label, String(count)))
+zoomSelect.value = '24'
+zoomSelect.onchange = () => changeZoom(Number(zoomSelect.value))
 const indicatorSelect = element<HTMLSelectElement>('indicator')
 const basisToggle = element<HTMLInputElement>('basis')
 basisToggle.onchange = redrawChart
@@ -76,9 +87,10 @@ const lastSymbols: Partial<Record<Provider, string>> = {}
 let redraw: (() => void) | undefined
 let lastFrame: HTMLCanvasElement | undefined
 let glassesFrame: HTMLCanvasElement | undefined
+let glassesList: { title: string, items: string[] } | undefined
 let noticeTimer: number | undefined
 const notifications: PriceAlert[] = []
-const menu = glassMenu(showOnGlasses)
+const menu = glassMenu(showOnGlasses, showListOnGlasses)
 const favorites = createFavorites()
 function currentMarket(): Favorite {
   return { provider, symbol: symbol.value }
@@ -99,8 +111,14 @@ favorites.mount(element('favorites'), element('favorite'),
   openFavorite)
 
 function showOnGlasses(frame: HTMLCanvasElement) {
+  glassesList = undefined
   glassesFrame = frame
   if (noticeTimer === undefined) output.show(frame)
+}
+
+function showListOnGlasses(title: string, items: string[]) {
+  glassesList = { title, items }
+  if (noticeTimer === undefined) output.showList(title, items)
 }
 
 function dismissAlert() {
@@ -108,7 +126,8 @@ function dismissAlert() {
   noticeTimer = undefined
   if (notifications.length) return showNextAlert()
   element('notice').textContent = ''
-  if (glassesFrame) output.show(glassesFrame)
+  if (glassesList) output.showList(glassesList.title, glassesList.items)
+  else if (glassesFrame) output.show(glassesFrame)
 }
 
 function showNextAlert() {
@@ -159,7 +178,11 @@ const output = glasses((status, ready) => {
 }, action => {
   if (action === 'cancel') return voice.cancel()
   if (noticeTimer !== undefined) {
-    if (action === 'tap' || action === 'back') dismissAlert()
+    if (action === 'tap' || action === 'back' || typeof action === 'object') dismissAlert()
+    return
+  }
+  if (typeof action === 'object') {
+    if (menu.active) menu.select(action.select)
     return
   }
   if (action === 'back') {
@@ -235,6 +258,17 @@ function toggleStyle() {
   redrawChart()
 }
 
+function changeZoom(count: number) {
+  visibleBars = count
+  zoomSelect.value = String(count)
+  redrawChart()
+}
+
+function chooseZoom() {
+  const choices: Choice[] = zoomLevels.map(([count, label]) => [label, () => changeZoom(count)])
+  menu.open('Zoom', choices, openMenu, zoomLevels.findIndex(([count]) => count === visibleBars))
+}
+
 function changeIndicator(value: Indicator) {
   indicator = value
   indicatorSelect.value = value
@@ -261,16 +295,40 @@ function confirmExit() {
   menu.open('Exit Sightline?', [['Exit', () => { void output.bridge?.shutDownPageContainer(0) }]], openHomeMenu, 1)
 }
 
+function openPortfolioChartsMenu(offset = 0) {
+  const data = dashboard.current
+  if (!data?.holdings.length) {
+    setMode('portfolio')
+    dashboard.openHoldings()
+    return
+  }
+  const pageSize = 17
+  const slice = data.holdings.slice(offset, offset + pageSize)
+  const options: Choice[] = slice.map(holding => {
+    const chartable = !!holding.contractId || hasUSChart(holding)
+    const pnl = holding.unrealized === null ? '' : (holding.unrealized >= 0 ? ' +' : ' ') + holding.unrealized.toFixed(0)
+    const label = chartable ? holding.symbol + pnl : holding.symbol + ' (no chart)'
+    return [label, () => {
+      if (chartable) openHolding({ holding, account: data.selected })
+      else openPortfolioChartsMenu(offset)
+    }]
+  })
+  if (offset + pageSize < data.holdings.length) {
+    options.push(['More holdings…', () => openPortfolioChartsMenu(offset + pageSize)])
+  }
+  const heading = data.holdings.length > pageSize
+    ? `Portfolio charts (${offset + 1}-${offset + slice.length}/${data.holdings.length})`
+    : 'Portfolio charts'
+  menu.open(heading, options, offset > 0 ? () => openPortfolioChartsMenu(offset - pageSize) : openHomeMenu)
+}
+
 function openHomeMenu() {
   const options: Choice[] = [
     ['Portfolio stats', () => {
       dashboard.reset()
       setMode('portfolio')
     }],
-    ['Portfolio charts', () => {
-      setMode('portfolio')
-      dashboard.openHoldings()
-    }],
+    ['Portfolio charts', () => openPortfolioChartsMenu(0)],
     ['Market overview', () => setMode('overview')],
     ['Charts', resumeMarket]
   ]
@@ -298,19 +356,10 @@ function openMenu() {
   const options: Choice[] = []
   if (mode === 'market') {
     if (redraw) {
-      const count = visibleBars === 24 ? 12 : visibleBars === 12 ? 48 : 24
-      options.push(['Zoom to ' + count + ' bars', () => {
-        visibleBars = count
-        saveChart()
-        if (redraw) redraw()
-        else returnToView()
-      }])
+      options.push(['Zoom · ' + visibleBars + ' bars', chooseZoom])
     }
     options.push(['Home menu', openHomeMenu])
-    options.push(['Portfolio charts', () => {
-      setMode('portfolio')
-      dashboard.openHoldings()
-    }])
+    options.push(['Portfolio charts', () => openPortfolioChartsMenu(0)])
     options.push(['Market overview', () => setMode('overview')])
     const average = holdingBasis(selected?.holding, provider)
     if (average !== undefined) {
@@ -723,7 +772,10 @@ if (role === 'standalone') {
       provider = saved.provider
       interval = saved.interval
       style = saved.style === 'line' ? 'line' : 'candles'
-      if ([12, 24, 48].includes(saved.visibleBars)) visibleBars = saved.visibleBars
+      if ([6, 12, 24, 36, 48].includes(saved.visibleBars)) {
+        visibleBars = saved.visibleBars
+        zoomSelect.value = String(visibleBars)
+      }
       if (indicators.includes(saved.indicator)) {
         indicator = saved.indicator
         indicatorSelect.value = indicator

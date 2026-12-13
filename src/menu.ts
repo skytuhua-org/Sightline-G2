@@ -2,13 +2,20 @@ import { canvas } from './display.ts'
 
 export type Choice = [label: string, run: () => void]
 
-export function glassMenu(show: (frame: HTMLCanvasElement) => void) {
+export function glassMenu(
+  show: (frame: HTMLCanvasElement) => void,
+  showNative?: (title: string, items: string[]) => void
+) {
   let choices: Choice[] = []
   let cursor = 0
   let title = ''
   let goBack: () => void
 
   function draw() {
+    if (showNative) {
+      showNative(title, choices.map(([label]) => label))
+      return
+    }
     const ctx = canvas().getContext('2d')!
     ctx.fillStyle = 'black'
     ctx.fillRect(0, 0, 576, 288)
@@ -46,6 +53,12 @@ export function glassMenu(show: (frame: HTMLCanvasElement) => void) {
     back() {
       choices = []
       goBack()
+    },
+    select(index: number) {
+      const choice = choices[index]
+      if (!choice) return
+      choices = []
+      choice[1]()
     },
     navigate(action: number | 'tap') {
       if (action === 'tap') {

@@ -22,3 +22,23 @@ test('double tap on a submenu returns one level without executing the highlighte
   assert.equal(menu.active, false)
   assert.equal(closed.mock.callCount(), 1)
 })
+
+test('native list menu publishes labels without drawing canvas and executes by selected index', t => {
+  const frames = []
+  const lists = []
+  const picked = []
+  const menu = glassMenu(frame => frames.push(frame), (title, items) => lists.push({ title, items }))
+  menu.open('Zoom', [
+    ['6 bars · Ultra close', () => picked.push(6)],
+    ['12 bars · Close', () => picked.push(12)],
+    ['24 bars · Default', () => picked.push(24)]
+  ], () => picked.push('back'))
+  assert.equal(frames.length, 0)
+  assert.deepEqual(lists, [{
+    title: 'Zoom',
+    items: ['6 bars · Ultra close', '12 bars · Close', '24 bars · Default', 'Back']
+  }])
+  menu.select(1)
+  assert.deepEqual(picked, [12])
+  assert.equal(menu.active, false)
+})
