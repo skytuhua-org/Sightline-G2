@@ -1,8 +1,11 @@
 import './style.css'
-import { candles, intervals, labels, markets, marketUrl } from './market.ts'
+import { intervals, labels, markets, loadMarket } from './market.ts'
+import stocks from '../ibkr-symbols.json'
 import { chartFrame, decode, message, mirrorFrame, preview } from './display.ts'
 import { pair, receive, share } from './mirror.ts'
 import { glasses } from './glasses.ts'
+import { findMarket } from './search.ts'
+import { voiceSearch } from './voice.ts'
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const symbol = element<HTMLSelectElement>('symbol')
@@ -12,8 +15,11 @@ const shareButton = element<HTMLButtonElement>('share')
 const file = element<HTMLInputElement>('file')
 const device = element('device')
 const openChart = element<HTMLAnchorElement>('open')
+const query = element<HTMLInputElement>('query')
+const voiceStatus = element('voiceStatus')
 
 let mode = 'market'
+let ibkr = false
 let interval = 2
 let style = 'candles'
 let request: AbortController | undefined
@@ -22,7 +28,12 @@ let stopSharing: (() => void) | undefined
 let mirrored = false
 let savedSnapshot: HTMLCanvasElement | undefined
 
-for (const market of markets) symbol.add(new Option(market + ' / USD', market))
+function populateSymbols() {
+  const list = ibkr ? stocks : markets
+  symbol.replaceChildren(...list.map(name => new Option(ibkr ? name : name + ' / USD', name)))
+  pressed('providers', ibkr ? 'ibkr' : 'kraken')
+}
+populateSymbols()
 labels.forEach((label, index) => {
   const button = document.createElement('button')
   button.value = String(index)
@@ -40,11 +51,37 @@ const output = glasses((status, ready) => {
   device.textContent = status
   device.classList.toggle('ready', ready)
 }, action => {
+  if (action === 'cancel') return voice.cancel()
   if (mode !== 'market' || mirrored) return
+  if (action === 'hold') return voice.start()
+  if (action === 'release') return void voice.finish()
+  voice.cancel()
+  query.value = ''
   if (action === 'tap') interval = (interval + 1) % intervals.length
-  else symbol.selectedIndex = (symbol.selectedIndex + action + markets.length) % markets.length
+  else symbol.selectedIndex = (symbol.selectedIndex + action + symbol.length) % symbol.length
   selectMarket()
 })
+
+function search(text: string) {
+  query.value = text
+  const match = findMarket(text)
+  if (!match) {
+    voiceStatus.textContent = 'Choose one listed market. Try “Apple”, “S P Y” or “Bitcoin”.'
+    return
+  }
+  ibkr = match.ibkr
+  populateSymbols()
+  symbol.value = match.symbol
+  selectMarket()
+}
+
+const voice = voiceSearch(() => output.bridge, search)
+element('lookup').onsubmit = event => {
+  event.preventDefault()
+  voice.cancel()
+  search(query.value)
+  query.blur()
+}
 
 function render(frame: HTMLCanvasElement, status: string) {
   preview(element<HTMLCanvasElement>('glass'), frame)
@@ -59,27 +96,35 @@ function cancelMarket() {
 
 function selectMarket() {
   cancelMarket()
+  voiceStatus.textContent = ''
   const market = symbol.value
   const period = intervals[interval]
   const label = labels[interval]
-  const title = market + '/USD  ' + label
+  const ticker = ibkr ? market : market + '/USD'
+  const title = ticker + '  ' + label
   pressed('interval', String(interval))
   pressed('style', style)
-  openChart.href = 'https://www.tradingview.com/chart/?symbol=KRAKEN%3A' + market + 'USD&interval=' + (period === 1440 ? 'D' : period)
-  render(message(title, 'Loading candles…'), 'Connecting to Kraken')
+  const exchange = ['SPY', 'IWM'].includes(market) ? 'AMEX' : 'NASDAQ'
+  const pair = ibkr ? exchange + ':' + market : 'KRAKEN:' + market + 'USD'
+  openChart.href = 'https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(pair) + '&interval=' + (period === 1440 ? 'D' : period)
+  error.textContent = ''
+  render(message(title, 'Loading candles…'), ibkr ? 'Connecting to IBKR' : 'Connecting to Kraken')
   const controller = new AbortController()
   request = controller
   async function load() {
     const timeout = window.setTimeout(() => controller.abort('timeout'), 10000)
     try {
-      const response = await fetch(marketUrl(market, period), { signal: controller.signal, cache: 'no-store' })
-      if (!response.ok) throw Error('Market request failed')
-      const data = candles(await response.json(), period)
+      const { bars, source } = await loadMarket(ibkr, market, period, controller.signal)
       if (controller.signal.aborted) return
-      render(chartFrame(data, market, label, style), 'Kraken · updates every 15s')
-    } catch {
+      error.textContent = ''
+      render(chartFrame(bars, ticker, label, style, source), source + ' · checks every 15s')
+    } catch (failure) {
       if (controller.signal.aborted && controller.signal.reason !== 'timeout') return
-      render(message(title, 'Data unavailable · retrying'), 'Check your connection or clock')
+      if (ibkr) {
+        error.textContent = failure instanceof Error && !controller.signal.aborted
+          ? failure.message : 'Check the IBKR Gateway and local connection.'
+      }
+      render(message(title, 'Data unavailable · retrying'), ibkr ? 'IBKR unavailable' : 'Check your connection or clock')
     } finally {
       clearTimeout(timeout)
       if (controller === request && mode === 'market' && !mirrored) {
@@ -91,11 +136,14 @@ function selectMarket() {
 }
 
 function setMode(value: string) {
+  voice.cancel()
   mode = value
   cancelMarket()
   stopSharing?.()
   error.textContent = ''
   for (const id of ['market', 'image', 'tab']) element(id).hidden = id !== mode
+  element('providers').hidden = mode !== 'market' || role === 'standalone'
+  element('search').hidden = element('providers').hidden
   element('gestures').hidden = mode !== 'market'
   pressed('mode', mode)
   if (mode === 'market') selectMarket()
@@ -110,7 +158,20 @@ element('mode').querySelectorAll('button').forEach(button => {
   if (button.value === 'tab') button.hidden = role !== 'sender'
   button.onclick = () => { if (mode !== button.value) setMode(button.value) }
 })
-symbol.onchange = selectMarket
+symbol.onchange = () => {
+  voice.cancel()
+  query.value = ''
+  selectMarket()
+}
+element('providers').querySelectorAll('button').forEach(button => {
+  button.onclick = () => {
+    voice.cancel()
+    query.value = ''
+    ibkr = button.value === 'ibkr'
+    populateSymbols()
+    selectMarket()
+  }
+})
 for (const group of ['interval', 'style']) {
   element(group).querySelectorAll('button').forEach(button => {
     button.onclick = () => {
@@ -148,6 +209,18 @@ file.onchange = () => {
 }
 
 if (role === 'sender') {
+  openChart.onclick = event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    const tab = window.open('about:blank', '_blank')
+    if (!tab) {
+      error.textContent = 'Allow pop-ups or right-click Open TradingView and choose Open link in new tab.'
+      return
+    }
+    tab.opener = null
+    tab.location.replace(openChart.href)
+    error.textContent = ''
+  }
   element('pairing').hidden = false
   pair().catch(() => { element('pairNote').textContent = 'Restart Sightline to load the pairing code.' })
   shareButton.onclick = async () => {
@@ -177,17 +250,17 @@ if (role === 'sender') {
 setMode('market')
 if (role === 'receiver') {
   receive((frame, status) => {
+    voice.cancel()
     mirrored = true
     cancelMarket()
     element('controls').hidden = element('gestures').hidden = true
     element('receiving').hidden = false
     error.textContent = ''
     render(frame, status)
-  }, failed => {
+  }, () => {
     mirrored = false
     element('controls').hidden = false
     element('receiving').hidden = true
     setMode(mode)
-    if (failed) error.textContent = 'Desktop disconnected. Check Wi-Fi and scan the code again if needed.'
   })
 }

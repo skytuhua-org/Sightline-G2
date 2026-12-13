@@ -19,7 +19,9 @@ const layout = {
   })]
 }
 
-export function glasses(status: (text: string, ready: boolean) => void, gesture: (action: 'tap' | 1 | -1) => void) {
+type Action = 'tap' | 'hold' | 'release' | 'cancel' | 1 | -1
+
+export function glasses(status: (text: string, ready: boolean) => void, gesture: (action: Action) => void) {
   let bridge: EvenAppBridge | undefined
   let latest: HTMLCanvasElement | undefined
   let busy = false
@@ -91,6 +93,7 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
       } else if (state.connectType === DeviceConnectType.Disconnected ||
                  state.connectType === DeviceConnectType.ConnectionFailed) {
         connected = false
+        gesture('cancel')
         status('G2 · disconnected', false)
       }
     })
@@ -101,10 +104,18 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
         case Event.SCROLL_TOP_EVENT: gesture(-1); break
         case Event.SCROLL_BOTTOM_EVENT: gesture(1); break
         case Event.CLICK_EVENT: gesture('tap'); break
-        case Event.DOUBLE_CLICK_EVENT: void host.shutDownPageContainer(1); break
+        case Event.LONG_PRESS_EVENT: gesture('hold'); break
+        case Event.LONG_PRESS_RELEASE_EVENT: gesture('release'); break
+        case Event.DOUBLE_CLICK_EVENT:
+          gesture('cancel')
+          void host.shutDownPageContainer(1)
+          break
         case Event.FOREGROUND_EXIT_EVENT:
         case Event.SYSTEM_EXIT_EVENT:
-        case Event.ABNORMAL_EXIT_EVENT: active = false; break
+        case Event.ABNORMAL_EXIT_EVENT:
+          active = false
+          gesture('cancel')
+          break
         case Event.FOREGROUND_ENTER_EVENT:
           active = true
           refresh()

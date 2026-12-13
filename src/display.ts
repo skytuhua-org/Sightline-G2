@@ -34,14 +34,14 @@ export function message(title: string, detail: string) {
   return ctx.canvas
 }
 
-export function chartFrame(data: Candle[], market: string, period: string, style: string) {
+export function chartFrame(data: Candle[], market: string, period: string, style: string, source: string) {
   const ctx = blank()
   const last = data[data.length - 1]
   const change = Number((100 * (last.close / last.open - 1)).toFixed(2))
   const precision = last.close >= 10 ? 2 : last.close >= 1 ? 4 : 5
   const price = last.close.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision })
   ctx.font = 'bold 25px sans-serif'
-  ctx.fillText(market + '/USD  ' + period, 7, 24, 184)
+  ctx.fillText(market + '  ' + period, 7, 24, 184)
   ctx.font = 'bold 31px sans-serif'
   ctx.textAlign = 'right'
   ctx.fillText('$' + price, 415, 24, 214)
@@ -82,26 +82,32 @@ export function chartFrame(data: Candle[], market: string, period: string, style
   ctx.fillStyle = '#ccc'
   ctx.font = '18px sans-serif'
   ctx.textAlign = 'left'
-  ctx.fillText('Kraken  /  ' + data.length + ' bars', 8, 273)
+  ctx.fillText(source + '  /  ' + data.length + ' bars', 8, 273, 308)
   ctx.textAlign = 'right'
-  ctx.fillText(new Date().toISOString().slice(11, 19) + ' UTC', 567, 273)
+  const barTime = new Date(last.time * 1000).toISOString().slice(0, 16).replace('T', ' ')
+  ctx.fillText(barTime + ' UTC', 567, 273, 235)
   return ctx.canvas
 }
 
 // Normalize a dark or light chart to black background with 16 levels of green on G2.
-export function mirrorFrame(source: HTMLImageElement | HTMLVideoElement, note?: string) {
+export function mirrorFrame(source: HTMLImageElement | HTMLVideoElement, note?: string, focus = 'full') {
   const ctx = blank()
   const width = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth
   const height = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight
   if (!width || !height) throw Error('Empty image')
   const areaHeight = note ? 256 : 288
-  const scale = Math.min(576 / width, areaHeight / height)
-  const w = Math.max(1, Math.round(width * scale))
-  const h = Math.max(1, Math.round(height * scale))
+  const zoom = focus === 'full' ? 1 : 2
+  const scale = Math.min(576 / width, areaHeight / height) * zoom
+  const w = Math.max(1, Math.min(576, Math.round(width * scale)))
+  const h = Math.max(1, Math.min(areaHeight, Math.round(height * scale)))
+  const cropWidth = Math.min(width, w / scale)
+  const cropHeight = Math.min(height, h / scale)
+  const left = (width - cropWidth) * (focus === 'right' || focus === 'bottom' ? 1 : .5)
+  const top = (height - cropHeight) * (focus === 'bottom' ? 1 : .5)
   const x = Math.floor((576 - w) / 2)
   const y = Math.floor((areaHeight - h) / 2)
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(source, x, y, w, h)
+  ctx.drawImage(source, left, top, cropWidth, cropHeight, x, y, w, h)
   const image = ctx.getImageData(x, y, w, h)
   const pixels = image.data
   let total = 0

@@ -3,6 +3,8 @@ import { networkInterfaces } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
+import { ibkrHistory, ibkrSymbols } from './ibkr.mjs'
+import { transcribe } from './speech.mjs'
 
 const port = Number(process.env.SIGHTLINE_PORT || 8787)
 const loopback = '127.0.0.1:' + port
@@ -48,6 +50,13 @@ const server = createServer(async (req, res) => {
   const receiver = addresses.includes(req.headers.host) && req.url.startsWith(path)
   if (!local && !receiver) return send(404)
   const page = req.url.slice(receiver ? path.length : 1)
+  if (page === 'speech') {
+    if (req.method !== 'POST') return send(405)
+    if (req.headers['x-sightline'] !== 'voice' || req.headers.origin !== 'http://' + req.headers.host) {
+      return send(403)
+    }
+    return transcribe(req, send)
+  }
   if (local && page === 'frame') {
     if (req.headers.origin !== 'http://' + loopback) return send(403)
     if (req.method === 'DELETE') {
@@ -63,6 +72,18 @@ const server = createServer(async (req, res) => {
     }
   }
   if (req.method !== 'GET') return send(405)
+  if (page.startsWith('ibkr/')) {
+    // Only the local app or a paired receiver can request a supported chart.
+    if (req.headers['x-sightline'] !== 'chart') return send(403)
+    const chart = /^ibkr\/([A-Z]+)\/(1|5|15|60|240|1440)$/.exec(page)
+    if (!chart || !ibkrSymbols.includes(chart[1])) return send(400)
+    try {
+      const history = await ibkrHistory(chart[1], Number(chart[2]))
+      return send(200, JSON.stringify(history), 'application/json')
+    } catch (error) {
+      return send(503, JSON.stringify({ error: error.message }), 'application/json')
+    }
+  }
   if (local && page === 'pair') {
     return send(200, JSON.stringify(addresses.map(host => 'http://' + host + path)), 'application/json')
   }
@@ -73,7 +94,9 @@ const server = createServer(async (req, res) => {
     return send(200, latest.png, 'image/png')
   }
   if (page === '' || page === 'index.html') {
-    return send(200, index.replace('data-role="standalone"', local ? 'data-role="sender"' : 'data-role="receiver"'), 'text/html; charset=utf-8')
+    const role = local ? 'sender' : 'receiver'
+    const attributes = 'data-role="' + role + '" data-voice="' + Boolean(process.env.DEEPGRAM_API_KEY) + '"'
+    return send(200, index.replace('data-role="standalone"', attributes), 'text/html; charset=utf-8')
   }
   const match = /^assets\/[\w.-]+\.(css|js|woff2)$/.exec(page)
   if (match) {

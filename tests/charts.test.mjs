@@ -28,6 +28,11 @@ test('only desktop publishes, QR receiver reads current frame until stopped', as
   const frame = receiver + 'frame'
   assert.match(await (await fetch(receiver)).text(), /data-role="receiver"/)
   assert.equal((await fetch(new URL('/pair', receiver))).status, 404)
+  const chart = { headers: { 'X-Sightline': 'chart' } }
+  assert.equal((await fetch(receiver + 'ibkr/SPY/15')).status, 403)
+  assert.equal((await fetch(receiver + 'ibkr/SPY/2', chart)).status, 400)
+  assert.equal((await fetch(origin + '/ibkr/BTC/15', chart)).status, 400)
+  assert.equal((await fetch(new URL('/ibkr/SPY/15', receiver), chart)).status, 404)
   assert.equal((await fetch(frame)).status, 204)
   const header = Buffer.alloc(24)
   header.writeUInt32BE(0x89504e47)

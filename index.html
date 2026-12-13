@@ -3,61 +3,126 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101214">
+  <meta name="theme-color" content="#0c0f10">
   <meta name="referrer" content="no-referrer">
   <title>Sightline · Even G2</title>
 </head>
 <body data-role="standalone">
   <header>
-    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Sightline</div>
-    <span id="device" role="status">G2 preview</span>
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 36 32" aria-hidden="true">
+        <path d="M3 21 9 9m1 19L22 4m-3 24L31 4m-2 19 5-10"/>
+      </svg>
+      Sightline
+    </div>
+    <div class="device">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m2 13 2-7h2m16 7-2-7h-2M2 13q0-2 2-2h4q2 0 2 2v2q0 3-3 3H5q-3 0-3-3zm12 0q0-2 2-2h4q2 0 2 2v2q0 3-3 3h-2q-3 0-3-3zm-4 1q2-2 4 0"/>
+      </svg>
+      <span id="device" role="status">G2 preview</span>
+    </div>
   </header>
   <main>
     <section>
       <div class="title">
         <h1>Chart display</h1>
-        <a id="open" target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/chart/">Open TradingView ↗</a>
+        <a id="open" target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/chart/">
+          Open TradingView
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+        </a>
       </div>
       <div class="preview">
-        <canvas id="glass" width="576" height="288" aria-label="Even G2 chart preview"></canvas>
+        <canvas id="glass" width="576" height="288" aria-label="Even G2 chart preview" aria-describedby="status"></canvas>
+        <div class="caption"><span id="status" aria-live="polite"></span><span>576 × 288</span></div>
       </div>
-      <div class="caption"><span id="status" aria-live="polite"></span><span>576 × 288</span></div>
       <div id="controls">
-        <div class="segmented" id="mode" aria-label="Source">
-          <button value="market" aria-pressed="true">Markets</button>
-          <button value="tab" hidden>TradingView tab</button>
-          <button value="image">Snapshot</button>
+        <div id="mode" role="group" aria-label="Chart source">
+          <button value="market" aria-pressed="true" aria-controls="market">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18 10 10l4 4 7-9m-7 0h7v7"/></svg>
+            Markets
+          </button>
+          <button value="tab" aria-controls="tab" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20m-16-2.5h.1m3 0h.1"/></svg>
+            TradingView tab
+          </button>
+          <button value="image" aria-controls="image">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 16-5-5-10 10"/></svg>
+            Snapshot
+          </button>
+        </div>
+        <div id="search" hidden>
+          <form id="lookup" role="search">
+            <input type="search" id="query" aria-label="Company, ticker or crypto" placeholder="Company, ticker or crypto" enterkeyhint="search" maxlength="128" required>
+            <button type="submit">Search</button>
+            <button type="button" id="speak" class="primary" hidden>Speak</button>
+          </form>
+          <p id="voiceHint"></p>
+          <p id="voiceStatus" role="status"></p>
+        </div>
+        <div id="providers" class="segmented" role="group" aria-label="Market data provider" hidden>
+          <button value="kraken" aria-pressed="true">Kraken</button>
+          <button value="ibkr" aria-pressed="false">Interactive Brokers</button>
         </div>
         <div id="market">
           <label>Market<select id="symbol"></select></label>
-          <div><span class="label">Interval</span><div id="interval" class="segmented"></div></div>
-          <div><span class="label">Style</span><div id="style" class="segmented">
-            <button value="candles">Candles</button><button value="line">Line</button>
-          </div></div>
+          <div class="period">
+            <span class="label">Interval</span>
+            <div id="interval" class="segmented" role="group" aria-label="Interval"></div>
+          </div>
+          <div>
+            <span class="label">Style</span>
+            <div id="style" class="segmented" role="group" aria-label="Chart style">
+              <button value="candles">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5V2m0 12v5m10-9V5m0 14v3"/><rect x="4" y="5" width="6" height="9" rx="1"/><rect x="14" y="10" width="6" height="9" rx="1"/></svg>
+                Candles
+              </button>
+              <button value="line">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 18 7-9 5 5 8-10"/></svg>
+                Line
+              </button>
+            </div>
+          </div>
         </div>
         <div id="image" hidden>
-          <p>Save a chart with TradingView’s camera tool, then choose it here. Snapshots stay on this device.</p>
+          <p>Save a chart with TradingView’s camera tool. Snapshots stay on this device.</p>
           <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
           <button class="primary" id="pick">Choose snapshot</button>
         </div>
         <div id="tab" hidden>
-          <p>Open your chart in TradingView, then select that browser tab. Only the selected tab is sent over your local network.</p>
+          <p>Share the TradingView tab in Chrome or Edge. Hide the watchlist to enlarge the price scale.</p>
+          <label>Glasses view
+            <select id="focus">
+              <option value="full">Full tab</option>
+              <option value="center">2× center</option>
+              <option value="right">2× right edge</option>
+              <option value="bottom">2× lower right</option>
+            </select>
+          </label>
           <button class="primary" id="share">Share TradingView tab</button>
         </div>
       </div>
-      <p id="receiving" hidden>Mirroring the desktop tab. Stop sharing on your computer to return to the phone controls.</p>
+      <p id="receiving" role="status" hidden>Mirroring your desktop tab. Select <strong>Stop sharing</strong> on your computer to use phone controls again.</p>
       <p role="alert" id="error"></p>
+      <p role="status" id="connection" hidden>Desktop disconnected. Check Wi-Fi. If Sightline restarted, scan the new QR code.</p>
     </section>
     <aside>
       <div id="pairing" hidden>
-        <h2>Pair Even G2</h2>
+        <h2>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M7 7h3v3H7zm7 0h3v3h-3zm-7 7h3v3H7zm7 0h3v3m-3 0h.1"/>
+          </svg>
+          Pair Even G2
+        </h2>
+        <p>Connect both devices to the same trusted Wi-Fi. On your phone, open <strong>Even Hub → Scan QR</strong>.</p>
         <canvas id="qr" aria-label="Even Hub pairing code"></canvas>
-        <p>On the same trusted Wi-Fi, open <strong>Even Hub → Scan QR</strong> on your phone.</p>
         <label id="wifi" hidden>Network address<select id="addresses"></select></label>
-        <p id="pairNote">Start sharing a tab to mirror it. Market and snapshot controls are local to each device.</p>
+        <p id="pairNote">Choose <strong>TradingView tab</strong> to share a tab. Use Markets on the phone to change the chart on the glasses.</p>
       </div>
       <div id="gestures">
-        <h2>Glasses controls</h2>
+        <h2>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a5 5 0 1 1 9-3M9 14V7a1.5 1.5 0 0 1 3 0v5l6 1q3 1 2 5l-1 4H9l-5-7q-1-2 1-3z"/></svg>
+          Glasses controls
+        </h2>
         <dl>
           <div><dt>Swipe</dt><dd>Change market</dd></div>
           <div><dt>Tap</dt><dd>Next interval</dd></div>

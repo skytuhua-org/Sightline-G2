@@ -12,6 +12,31 @@ export interface Candle {
   close: number
 }
 
+interface History {
+  bars: Candle[]
+  delayed: boolean | null
+  frozen: boolean
+}
+
+export async function loadMarket(ibkr: boolean, symbol: string, minutes: number, signal: AbortSignal) {
+  if (!ibkr) {
+    const response = await fetch(marketUrl(symbol, minutes), { signal, cache: 'no-store' })
+    if (!response.ok) throw Error('Kraken unavailable')
+    return { bars: candles(await response.json(), minutes), source: 'Kraken' }
+  }
+  const response = await fetch('./ibkr/' + symbol + '/' + minutes, {
+    signal, cache: 'no-store', headers: { 'X-Sightline': 'chart' }
+  })
+  if (response.status === 503) throw Error((await response.json()).error)
+  if (!response.ok) throw Error('Reconnect to the Sightline desktop app.')
+  const { bars, delayed, frozen }: History = await response.json()
+  const flags = ['IBKR']
+  if (frozen) flags.push('frozen')
+  if (delayed) flags.push('delayed')
+  if (delayed === null) flags.push('delay unknown')
+  return { bars, source: flags.join(' · ') }
+}
+
 export function marketUrl(symbol: string, interval: number) {
   const pair = symbol === 'BTC' ? 'XBT' : symbol
   return 'https://api.kraken.com/0/public/OHLC?pair=' + pair + 'USD&interval=' + interval

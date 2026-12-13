@@ -20,6 +20,7 @@ export async function pair() {
 }
 
 export async function share(render: Render, ended: (error?: string) => void) {
+  const focus = document.querySelector<HTMLSelectElement>('#focus')!
   const video = document.createElement('video')
   video.muted = true
   video.playsInline = true
@@ -46,7 +47,7 @@ export async function share(render: Render, ended: (error?: string) => void) {
     if (stopped) return
     try {
       if (track.readyState !== 'live' || track.muted) throw Error('Capture interrupted')
-      const frame = mirrorFrame(video)
+      const frame = mirrorFrame(video, undefined, focus.value)
       const body = await png(frame)
       if (stopped) return
       render(frame, 'Sharing tab · every 2s')
@@ -73,16 +74,18 @@ export async function share(render: Render, ended: (error?: string) => void) {
   return stopped ? undefined : () => stop()
 }
 
-export function receive(render: Render, ended: (failed: boolean) => void) {
+export function receive(render: Render, ended: () => void) {
   let revision = ''
+  const connection = document.getElementById('connection')!
   async function poll() {
     try {
       const headers: Record<string, string> = revision ? { 'If-None-Match': revision } : {}
       const res = await fetch('./frame', { headers, cache: 'no-store', signal: AbortSignal.timeout(5000) })
+      connection.hidden = res.ok || res.status === 304
       if (res.status === 304) return
       if (!res.ok) throw Error('Unavailable')
       if (res.status === 204) {
-        if (revision) ended(false)
+        if (revision) ended()
         revision = ''
         return
       }
@@ -92,7 +95,8 @@ export function receive(render: Render, ended: (failed: boolean) => void) {
       revision = res.headers.get('ETag') || 'active'
       render(frame, 'TradingView tab · local network')
     } catch {
-      if (revision) ended(true)
+      connection.hidden = false
+      if (revision) ended()
       revision = ''
     } finally {
       window.setTimeout(poll, 1200)

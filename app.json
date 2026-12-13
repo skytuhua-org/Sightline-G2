@@ -8,6 +8,14 @@
   "entrypoint": "index.html",
   "permissions": [
     {
+      "name": "g2-microphone",
+      "desc": "Capture short stock searches when you press and hold in paired Markets mode."
+    },
+    {
+      "name": "album",
+      "desc": "Choose a saved chart snapshot for display on your glasses."
+    },
+    {
       "name": "network",
       "desc": "Load public Kraken market candles and open the selected chart on TradingView.",
       "whitelist": [
