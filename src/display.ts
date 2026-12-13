@@ -1,4 +1,4 @@
-import { createChart, CandlestickSeries, LineSeries, ColorType } from 'lightweight-charts'
+import { createChart, CandlestickSeries, AreaSeries, ColorType, type Time } from 'lightweight-charts'
 import type { Candle } from './market.ts'
 
 export function canvas(width = 576, height = 288) {
@@ -34,7 +34,7 @@ export function message(title: string, detail: string) {
   return ctx.canvas
 }
 
-export function chartFrame(data: Candle[], market: string, period: string, style: string, source: string) {
+export function chartFrame(data: Candle[], market: string, period: string, style: string, source: string, currency = 'USD') {
   const ctx = blank()
   const last = data[data.length - 1]
   const change = Number((100 * (last.close / last.open - 1)).toFixed(2))
@@ -44,7 +44,7 @@ export function chartFrame(data: Candle[], market: string, period: string, style
   ctx.fillText(market + '  ' + period, 7, 24, 184)
   ctx.font = 'bold 31px sans-serif'
   ctx.textAlign = 'right'
-  ctx.fillText('$' + price, 415, 24, 214)
+  ctx.fillText((currency === 'USD' ? '$' : currency + ' ') + price, 415, 24, 214)
   ctx.font = 'bold 24px sans-serif'
   ctx.fillText((change > 0 ? '+' : '') + change.toFixed(2) + '%', 566, 24, 138)
 
@@ -54,17 +54,25 @@ export function chartFrame(data: Candle[], market: string, period: string, style
   document.body.append(container)
   const chart = createChart(container, {
     width: 576, height: 210,
-    layout: { background: { type: ColorType.Solid, color: '#000' }, textColor: '#ccc', fontSize: 17, attributionLogo: false },
-    grid: { vertLines: { visible: false }, horzLines: { color: '#333' } },
-    timeScale: { visible: false },
+    layout: { background: { type: ColorType.Solid, color: '#000' }, textColor: '#ddd', fontSize: 20, attributionLogo: false },
+    grid: { vertLines: { visible: false }, horzLines: { color: '#364038' } },
+    timeScale: {
+      visible: true, borderVisible: false, timeVisible: period !== '1D', secondsVisible: false,
+      tickMarkFormatter: (time: Time) => {
+        const iso = new Date(Number(time) * 1000).toISOString()
+        return period === '1D' || period === '4h' ? iso.slice(5, 10) : iso.slice(11, 16)
+      }
+    },
     rightPriceScale: { borderVisible: false, scaleMargins: { top: .12, bottom: .12 } },
     handleScroll: false, handleScale: false
   })
   try {
     const priceFormat = { type: 'price' as const, precision, minMove: 10 ** -precision }
-    const common = { priceFormat, priceLineVisible: false, lastValueVisible: false }
+    const common = { priceFormat, priceLineVisible: true, priceLineColor: '#888', lastValueVisible: false }
     if (style === 'line') {
-      const series = chart.addSeries(LineSeries, { ...common, color: '#fff', lineWidth: 3 })
+      const series = chart.addSeries(AreaSeries, {
+        ...common, lineColor: '#fff', lineWidth: 3, topColor: '#666', bottomColor: '#080808'
+      })
       series.setData(data.map(bar => ({ time: bar.time, value: bar.close })))
     } else {
       const series = chart.addSeries(CandlestickSeries, {
@@ -80,9 +88,10 @@ export function chartFrame(data: Candle[], market: string, period: string, style
     container.remove()
   }
   ctx.fillStyle = '#ccc'
-  ctx.font = '18px sans-serif'
+  ctx.font = '20px sans-serif'
   ctx.textAlign = 'left'
-  ctx.fillText(source + '  /  ' + data.length + ' bars', 8, 273, 308)
+  const legend = source + '  /  ' + data.length + ' bars'
+  ctx.fillText(ctx.measureText(legend).width > 308 ? source : legend, 8, 273, 308)
   ctx.textAlign = 'right'
   const barTime = new Date(last.time * 1000).toISOString().slice(0, 16).replace('T', ' ')
   ctx.fillText(barTime + ' UTC', 567, 273, 235)

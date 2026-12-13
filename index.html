@@ -25,7 +25,7 @@
   <main>
     <section>
       <div class="title">
-        <h1>Chart display</h1>
+        <h1 id="heading">Chart display</h1>
         <a id="open" target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/chart/">
           Open TradingView
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
@@ -33,17 +33,24 @@
       </div>
       <div class="preview">
         <canvas id="glass" width="576" height="288" aria-label="Even G2 chart preview" aria-describedby="status"></canvas>
-        <div class="caption"><span id="status" aria-live="polite"></span><span>576 × 288</span></div>
+        <div class="caption"><span id="status" aria-live="polite"></span><span id="refreshRate"></span></div>
       </div>
+      <dl id="bar" hidden aria-label="Latest candle"></dl>
+      <p role="alert" id="error"></p>
+      <p role="status" id="connection" hidden>Desktop disconnected. Check Wi-Fi. If Sightline restarted, scan the new QR code.</p>
       <div id="controls">
         <div id="mode" role="group" aria-label="Chart source">
+          <button value="portfolio" aria-controls="portfolio">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="14" rx="3"/><path d="M8 7V4h8v3M3 13h18m-10-1v3h2v-3"/></svg>
+            Portfolio
+          </button>
           <button value="market" aria-pressed="true" aria-controls="market">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18 10 10l4 4 7-9m-7 0h7v7"/></svg>
             Markets
           </button>
           <button value="tab" aria-controls="tab" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20m-16-2.5h.1m3 0h.1"/></svg>
-            TradingView tab
+            TradingView
           </button>
           <button value="image" aria-controls="image">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 16-5-5-10 10"/></svg>
@@ -52,16 +59,34 @@
         </div>
         <div id="search" hidden>
           <form id="lookup" role="search">
-            <input type="search" id="query" aria-label="Company, ticker or crypto" placeholder="Company, ticker or crypto" enterkeyhint="search" maxlength="128" required>
+            <input type="search" id="query" aria-label="Company, ticker or crypto" placeholder="Ticker or company" enterkeyhint="search" maxlength="128" autocapitalize="characters" autocorrect="off" required>
             <button type="submit">Search</button>
             <button type="button" id="speak" class="primary" hidden>Speak</button>
           </form>
           <p id="voiceHint"></p>
           <p id="voiceStatus" role="status"></p>
         </div>
+        <div id="portfolio" hidden>
+          <div id="gateway" class="portfolio-head">
+            <label>IBKR account<select id="account" aria-label="IBKR account" disabled></select></label>
+            <button id="reload">Refresh</button>
+          </div>
+          <p id="portfolioNote" role="status"></p>
+          <div class="imports">
+            <input id="statement" type="file" accept=".csv,text/csv" hidden>
+            <button id="importStatement">Import IBKR statement</button>
+            <button id="clearStatement" hidden>Clear statement</button>
+          </div>
+          <p id="importHelp">In IBKR Mobile, save an English Activity Statement as CSV. Your file stays on this device.</p>
+          <div id="balances"></div>
+          <h2 id="positionsTitle" hidden>Positions</h2>
+          <input type="search" id="filter" aria-label="Filter positions" placeholder="Filter positions" hidden>
+          <div id="positions"></div>
+        </div>
         <div id="providers" class="segmented" role="group" aria-label="Market data provider" hidden>
-          <button value="kraken" aria-pressed="true">Kraken</button>
-          <button value="ibkr" aria-pressed="false">Interactive Brokers</button>
+          <button value="stock" aria-pressed="true">US stocks</button>
+          <button value="ibkr" aria-pressed="false">IBKR</button>
+          <button value="kraken" aria-pressed="false">Kraken</button>
         </div>
         <div id="market">
           <label>Market<select id="symbol"></select></label>
@@ -89,7 +114,7 @@
           <button class="primary" id="pick">Choose snapshot</button>
         </div>
         <div id="tab" hidden>
-          <p>Share the TradingView tab in Chrome or Edge. Hide the watchlist to enlarge the price scale.</p>
+          <p>Share a TradingView tab in Chrome or Edge. For larger prices, hide the watchlist, zoom in and choose 2× right edge.</p>
           <label>Glasses view
             <select id="focus">
               <option value="full">Full tab</option>
@@ -101,9 +126,7 @@
           <button class="primary" id="share">Share TradingView tab</button>
         </div>
       </div>
-      <p id="receiving" role="status" hidden>Mirroring your desktop tab. Select <strong>Stop sharing</strong> on your computer to use phone controls again.</p>
-      <p role="alert" id="error"></p>
-      <p role="status" id="connection" hidden>Desktop disconnected. Check Wi-Fi. If Sightline restarted, scan the new QR code.</p>
+      <p id="receiving" role="status" hidden>Showing the shared desktop tab. Tap the G2 to return. The symbol follows the desktop tab.</p>
     </section>
     <aside>
       <div id="pairing" hidden>
@@ -116,6 +139,8 @@
         <p>Connect both devices to the same trusted Wi-Fi. On your phone, open <strong>Even Hub → Scan QR</strong>.</p>
         <canvas id="qr" aria-label="Even Hub pairing code"></canvas>
         <label id="wifi" hidden>Network address<select id="addresses"></select></label>
+        <label class="permission"><input id="sharePortfolio" type="checkbox" disabled>Share portfolio</label>
+        <p>Anyone with this QR link can read your IBKR balances and positions over local HTTP while enabled.</p>
         <p id="pairNote">Choose <strong>TradingView tab</strong> to share a tab. Use Markets on the phone to change the chart on the glasses.</p>
       </div>
       <div id="gestures">
@@ -124,14 +149,14 @@
           Glasses controls
         </h2>
         <dl>
-          <div><dt>Swipe</dt><dd>Change market</dd></div>
-          <div><dt>Tap</dt><dd>Next interval</dd></div>
+          <div><dt>Swipe</dt><dd id="swipeHint">Change market</dd></div>
+          <div><dt>Tap</dt><dd id="tapHint">Next interval</dd></div>
           <div><dt>Double tap</dt><dd>Exit menu</dd></div>
         </dl>
       </div>
     </aside>
   </main>
-  <footer><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™</a> · Copyright (с) 2025 TradingView, Inc.</footer>
+  <footer>US stock history via <a href="https://fintable.io" target="_blank" rel="noopener noreferrer">Fintable</a> · IEX only, may be delayed<br><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™</a> · Copyright (с) 2025 TradingView, Inc.</footer>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -1,5 +1,7 @@
 import https from 'node:https'
 import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
+import { setTimeout as pause } from 'node:timers/promises'
 
 import symbols from './ibkr-symbols.json' with { type: 'json' }
 
@@ -21,10 +23,11 @@ const busy = 'IBKR request limit reached. Wait a minute and retry.'
 const unavailable = 'Check that the IBKR Client Portal Gateway is running on localhost:5000.'
 const invalid = 'Invalid IBKR market data response.'
 const requests = []
+const accountRequests = []
 const contracts = new Map()
 const pending = new Map()
 
-function checkRate() {
+function checkRate(requests) {
   const now = performance.now()
   while (requests[0] <= now - 60000) requests.shift()
   if (requests.length >= 45 || requests.at(-5) > now - 1000) throw Error(busy)
@@ -32,13 +35,14 @@ function checkRate() {
 }
 
 async function gateway(path, params, signal) {
-  checkRate()
+  const portfolio = path.startsWith('portfolio/') || path === 'iserver/account/pnl/partitioned'
+  checkRate(portfolio ? accountRequests : requests)
   let status, body
   try {
     const request = https.get({
       hostname: '127.0.0.1', port: 5000, servername: 'localhost',
       headers: { Host: 'localhost:5000', Accept: 'application/json' },
-      path: '/v1/api/' + path + '?' + new URLSearchParams(params),
+      path: '/v1/api/' + path + (params ? '?' + new URLSearchParams(params) : ''),
       agent: false, rejectUnauthorized: true, signal
     })
     // A socket can also fail after the response starts. The response stream
@@ -50,7 +54,7 @@ async function gateway(path, params, signal) {
     let bytes = 0
     for await (const chunk of response) {
       bytes += chunk.length
-      if (bytes > 512 * 1024) throw Error()
+      if (bytes > (portfolio ? 4 * 1024 * 1024 : 512 * 1024)) throw Error()
       chunks.push(chunk)
     }
     body = Buffer.concat(chunks).toString('utf8')
@@ -80,7 +84,8 @@ async function gateway(path, params, signal) {
     }
     throw Error('IBKR request failed. Check the Gateway session and market data access.')
   }
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw Error(invalid)
+  const list = path === 'portfolio/accounts' || path.includes('/positions/')
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) !== list) throw Error(invalid)
   return payload
 }
 
@@ -130,9 +135,9 @@ function parseHistory(payload, symbol, minutes) {
   return { bars, delayed, frozen: availability === 'Z' || availability === 'Y' }
 }
 
-async function loadHistory(symbol, minutes) {
+async function loadHistory(symbol, minutes, contractId) {
   const signal = AbortSignal.timeout(8000)
-  const conid = await resolveContract(symbol, signal)
+  const conid = contractId ?? await resolveContract(symbol, signal)
   const params = { conid, exchange: 'SMART', ...intervals.get(minutes), outsideRth: false, source: 'Last' }
   const payload = await gateway('iserver/marketdata/history', params, signal)
   const result = parseHistory(payload, symbol, minutes)
@@ -156,12 +161,133 @@ async function loadHistory(symbol, minutes) {
   return result
 }
 
-export async function ibkrHistory(symbol, minutes) {
-  if (!ibkrSymbols.includes(symbol) || !intervals.has(minutes)) throw Error('Unsupported IBKR symbol or interval.')
-  const key = symbol + ':' + minutes
+export async function ibkrHistory(symbol, minutes, contractId) {
+  if (contractId === undefined && !ibkrSymbols.includes(symbol)) throw Error('Unsupported IBKR symbol.')
+  if (!intervals.has(minutes)) throw Error('Unsupported IBKR interval.')
+  const key = (contractId ?? symbol) + ':' + minutes
   if (pending.has(key)) return pending.get(key)
   if (pending.size >= 4) throw Error(busy)
-  const task = loadHistory(symbol, minutes).finally(() => pending.delete(key))
+  const task = loadHistory(symbol, minutes, contractId).finally(() => pending.delete(key))
   pending.set(key, task)
   return task
+}
+
+const accountKeys = new Map()
+const snapshots = new Map()
+const reading = new Map()
+
+// IBKR paces these two session-wide endpoints at one call per five seconds.
+// Share in-flight requests (including the initial empty P&L response) across accounts.
+function paced(path) {
+  let expires = 0
+  let result
+  return () => {
+    if (performance.now() >= expires) {
+      expires = performance.now() + 5100
+      result = gateway(path, null, AbortSignal.timeout(8000))
+    }
+    return result
+  }
+}
+
+const accountsForSession = paced('portfolio/accounts')
+const currentPnl = paced('iserver/account/pnl/partitioned')
+
+async function readPnl(signal) {
+  const first = await currentPnl()
+  if (!first.upnl || Object.keys(first.upnl).length) return first
+  await pause(5100, undefined, { signal })
+  return currentPnl()
+}
+
+function number(value) {
+  return Number.isFinite(value) && Math.abs(value) < 1e100 ? value : null
+}
+
+function amount(entry) {
+  return entry?.isNull ? null : number(entry?.amount)
+}
+
+function position(row, accountId) {
+  if (!row || (row.acctId && row.acctId !== accountId)) throw Error(invalid)
+  const symbol = String(row.ticker || row.contractDesc || '').trim().slice(0, 48)
+  if (!symbol || number(row.position) === null) throw Error(invalid)
+  const stock = row.assetClass === 'STK' && Number.isSafeInteger(row.conid) && row.conid > 0
+  return {
+    symbol, name: String(row.contractDesc || symbol).slice(0, 64),
+    currency: row.currency, exchange: row.listingExchange,
+    contractId: stock ? row.conid : null,
+    quantity: row.position, price: number(row.mktPrice), value: number(row.mktValue),
+    average: number(row.avgPrice ?? row.avgCost),
+    unrealized: number(row.unrealizedPnl), realized: number(row.realizedPnl)
+  }
+}
+
+async function loadPortfolio(key) {
+  const signal = AbortSignal.timeout(18000)
+  const read = path => gateway(path, null, signal)
+  const accounts = await accountsForSession()
+  if (!accounts.length) throw Error('No IBKR accounts available. Check Gateway sign-in.')
+  const choices = accounts.map(account => {
+    const id = account.accountId || account.id
+    if (typeof id !== 'string' || !/^[A-Za-z0-9._-]+$/.test(id) || id.startsWith('.')) throw Error(invalid)
+    if (!accountKeys.has(id)) accountKeys.set(id, randomUUID())
+    return { key: accountKeys.get(id), label: '••••' + id.slice(-4) }
+  })
+  const index = key ? choices.findIndex(choice => choice.key === key) : 0
+  if (index < 0) throw Error('Account unavailable. Reload Sightline to refresh accounts.')
+  const account = accounts[index]
+  const id = account.accountId || account.id
+  const base = 'portfolio/' + id + '/'
+  // A missing P&L row (common for a secondary account) must never be
+  // replaced with another account's totals or a zero.
+  // An immediate account switch can follow a full five-request burst.
+  const lastBurst = accountRequests.at(-3)
+  if (lastBurst !== undefined && performance.now() - lastBurst < 1000) {
+    await pause(1050, undefined, { signal })
+  }
+  const [summary, ledger, pnl, first] = await Promise.all([
+    read(base + 'summary'), read(base + 'ledger').catch(() => null),
+    readPnl(signal).catch(() => null), read(base + 'positions/0')
+  ])
+  if (summary.accountcode?.value && summary.accountcode.value !== id) throw Error(invalid)
+  const balances = ledger?.BASE
+  if (balances?.acctcode && balances.acctcode !== id) throw Error(invalid)
+  const profit = pnl?.upnl?.[id + '.Core']
+  const holdings = []
+  let rows = first
+  for (let page = 1; ; page++) {
+    holdings.push(...rows.map(row => position(row, id)))
+    if (rows.length < 100) break
+    // Leave room in the gateway's pacing window for the next 100 positions.
+    await pause(1050, undefined, { signal })
+    rows = await read(base + 'positions/' + page)
+  }
+  const result = {
+    accounts: choices, selected: choices[index].key, currency: account.currency,
+    asOf: Date.now(), holdings,
+    net: amount(summary.netliquidation) ?? number(profit?.nl),
+    daily: number(profit?.dpl),
+    unrealized: number(profit?.upl) ?? number(balances?.unrealizedpnl),
+    realized: number(balances?.realizedpnl),
+    cash: amount(summary.totalcashvalue) ?? number(balances?.cashbalance),
+    buyingPower: amount(summary.buyingpower),
+    available: amount(summary.availablefunds),
+    excess: amount(summary.excessliquidity) ?? number(profit?.el),
+    margin: amount(summary.maintmarginreq)
+  }
+  return result
+}
+
+export async function ibkrPortfolio(key = '') {
+  const cached = snapshots.get(key)
+  if (cached && Date.now() - cached.asOf < 15000) return cached
+  if (reading.has(key)) return reading.get(key)
+  const request = loadPortfolio(key).then(result => {
+    snapshots.set(result.selected, result)
+    if (!key) snapshots.set('', result)
+    return result
+  }).finally(() => reading.delete(key))
+  reading.set(key, request)
+  return request
 }

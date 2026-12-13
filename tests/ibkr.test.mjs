@@ -46,6 +46,75 @@ test('allows only supported tickers and numeric intervals before any requests', 
   assert.equal(calls.length, 0)
 })
 
+const stock = {
+  acctId: 'DU111111', ticker: 'AMD', assetClass: 'STK', position: 2.5, conid: 100,
+  mktPrice: 105, mktValue: 262.5, avgPrice: 100, unrealizedPnl: 12.5, realizedPnl: 0
+}
+const accountList = [{ accountId: stock.acctId, currency: 'USD', accountTitle: 'Private name' },
+  { accountId: 'DU222222', currency: 'CAD' }]
+
+test('portfolio scopes P&L, masks IDs and uses exact stock contract for history', async t => {
+  const { ibkrPortfolio, ibkrHistory, calls } = await provider(t,
+    accountList, { netliquidation: { amount: 10000 }, buyingpower: { amount: 3000 } },
+    { BASE: { realizedpnl: 0, cashbalance: 321 } },
+    { upnl: { 'DU222222.Core': { dpl: 999 }, 'DU111111.Core': { dpl: -13, upl: 12.5 } } },
+    [stock], { ...history, symbol: 'AMD' })
+  const snapshot = await ibkrPortfolio()
+  assert.equal(snapshot.net, 10000)
+  assert.equal(snapshot.daily, -13)
+  assert.equal(snapshot.realized, 0)
+  assert.equal(snapshot.unrealized, 12.5)
+  assert.equal(snapshot.available, null)
+  assert.equal(snapshot.holdings[0].quantity, 2.5)
+  assert.doesNotMatch(JSON.stringify(snapshot), /DU111111|DU222222|Private name/)
+  assert.equal(await ibkrPortfolio(snapshot.selected), snapshot)
+  assert.equal(calls[0].path, '/v1/api/portfolio/accounts')
+  assert.equal(calls[4].path, '/v1/api/portfolio/DU111111/positions/0')
+  const chart = await ibkrHistory('AMD', 15, stock.conid)
+  assert.equal(chart.bars.length, 2)
+  assert.match(calls[5].path, /history\?conid=100&/)
+})
+
+test('missing optional account data stays unavailable and secondary accounts stay isolated', async t => {
+  const { ibkrPortfolio } = await provider(t, accountList, {}, { http: 403 },
+    { upnl: { 'DU222222.Core': { dpl: 999 } } }, [])
+  const snapshot = await ibkrPortfolio()
+  assert.equal(snapshot.daily, null)
+  assert.equal(snapshot.realized, null)
+  assert.deepEqual(snapshot.holdings, [])
+})
+
+test('portfolio rejects positions returned for a different account', async t => {
+  const { ibkrPortfolio } = await provider(t, accountList, {}, {}, {}, [{ ...stock, acctId: 'DU222222' }])
+  await assert.rejects(ibkrPortfolio(), /Invalid IBKR/)
+})
+
+test('retries initial empty P&L, handles missing amounts and pages through positions', async t => {
+  const { ibkrPortfolio, calls } = await provider(t, accountList,
+    { netliquidation: { amount: 0, isNull: true }, buyingpower: { amount: 0, isNull: true } },
+    { BASE: { unrealizedpnl: 45 } }, { upnl: [] }, Array(100).fill(stock),
+    { upnl: { 'DU111111.Core': { dpl: 33, nl: 900, upl: 1.79e308 } } }, [stock])
+  const portfolio = await ibkrPortfolio()
+  assert.equal(portfolio.daily, 33)
+  assert.equal(portfolio.net, 900)
+  assert.equal(portfolio.unrealized, 45)
+  assert.equal(portfolio.buyingPower, null)
+  assert.equal(portfolio.holdings.length, 101)
+  assert.match(calls[6].path, /positions\/1$/)
+})
+
+test('switching accounts shares paced endpoints and isolates balances', async t => {
+  const { ibkrPortfolio, calls } = await provider(t, accountList, {}, {},
+    { upnl: { 'DU111111.Core': { dpl: 27 } } }, [stock],
+    { netliquidation: { amount: 600 } }, {}, [])
+  const first = await ibkrPortfolio()
+  const second = await ibkrPortfolio(first.accounts[1].key)
+  assert.equal(second.net, 600)
+  assert.equal(second.daily, null)
+  assert.equal(second.holdings.length, 0)
+  assert.equal(calls.length, 8)
+})
+
 for (const [minutes, bar] of [[1, '1min'], [5, '5min'], [15, '15min'], [60, '1h'], [240, '4h'], [1440, '1d']]) {
   test('verified loopback GETs for ' + bar + ', resolving only the US contract', async t => {
     const { ibkrHistory, calls } = await provider(t, listings, { ...history, barLength: minutes * 60 })

@@ -33,6 +33,15 @@ test('only desktop publishes, QR receiver reads current frame until stopped', as
   assert.equal((await fetch(receiver + 'ibkr/SPY/2', chart)).status, 400)
   assert.equal((await fetch(origin + '/ibkr/BTC/15', chart)).status, 400)
   assert.equal((await fetch(new URL('/ibkr/SPY/15', receiver), chart)).status, 404)
+  const portfolio = { headers: { 'X-Sightline': 'portfolio' } }
+  assert.equal((await fetch(receiver + 'portfolio', portfolio)).status, 403)
+  assert.equal((await fetch(receiver + 'share-portfolio', { ...portfolio, method: 'POST' })).status, 405)
+  const toggle = origin + '/share-portfolio'
+  assert.equal(await (await fetch(toggle, portfolio)).json(), false)
+  const headersToggle = { ...portfolio.headers, origin }
+  assert.equal(await (await fetch(toggle, { method: 'POST', headers: headersToggle })).json(), true)
+  assert.equal(await (await fetch(toggle, { method: 'DELETE', headers: headersToggle })).json(), false)
+  assert.equal((await fetch(receiver + 'portfolio', portfolio)).status, 403)
   assert.equal((await fetch(frame)).status, 204)
   const header = Buffer.alloc(24)
   header.writeUInt32BE(0x89504e47)

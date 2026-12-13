@@ -1,6 +1,6 @@
 # Sightline G2 · Interactive Brokers
 
-The Node 24 backend uses an existing IBKR Client Portal Gateway brokerage session on the same computer. It makes HTTPS GET requests only for US contract IDs and historical prices. Sign in through IBKR. Sightline never needs IBKR credentials.
+The Node 24 backend uses an existing IBKR Client Portal Gateway brokerage session on the same computer. It makes read-only HTTPS requests for accounts, balances, P&L, positions, contract IDs and historical prices. Sign in directly through IBKR.
 
 ## Local setup
 
@@ -32,6 +32,12 @@ keytool -exportcert -rfc -alias localhost -keystore sightline.jks -file gateway-
 ```
 
 Set `sslCert` to `sightline.jks` and `sslPwd` to the local keystore password in the gateway’s `root/conf.yaml`. Keep the keystore and configuration private. Trust the exported public certificate in the login browser and use that PEM in step 4. Restart the gateway. Renew the certificate before expiry.
+
+## Check the connection
+
+Open Portfolio on the computer. Verify the last four characters of the selected account, currency, net liquidation and a holding against IBKR. Enable Share portfolio, scan the QR code with Even Hub and tap Refresh on the phone. Confirm that the same account and amounts appear. Tap Chart for a stock and check the time and source on G2.
+
+Daily P&L may take a second request and may only be available for the account selected in the Gateway. A dash means the field was unavailable. If the Gateway session expires, sign in again on the computer, then tap Refresh. For a certificate error, verify that the certificate covers localhost and that Node was launched with the correct public PEM. [IBKR P&L](https://www.interactivebrokers.com/docs/web-api/api-reference/trading/trading-accounts/get-pnl)
 
 ## Chart data
 

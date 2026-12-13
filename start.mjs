@@ -3,7 +3,7 @@ import { networkInterfaces } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
-import { ibkrHistory, ibkrSymbols } from './ibkr.mjs'
+import { ibkrHistory, ibkrPortfolio, ibkrSymbols } from './ibkr.mjs'
 import { transcribe } from './speech.mjs'
 
 const port = Number(process.env.SIGHTLINE_PORT || 8787)
@@ -16,6 +16,7 @@ const index = readFileSync(new URL('./dist/index.html', import.meta.url), 'utf8'
 const types = { js: 'text/javascript', css: 'text/css', woff2: 'font/woff2' }
 let latest
 let revision = 0
+let sharePortfolio = false
 
 async function publish(req) {
   const parts = []
@@ -50,6 +51,15 @@ const server = createServer(async (req, res) => {
   const receiver = addresses.includes(req.headers.host) && req.url.startsWith(path)
   if (!local && !receiver) return send(404)
   const page = req.url.slice(receiver ? path.length : 1)
+  if (local && page === 'share-portfolio') {
+    if (req.headers['x-sightline'] !== 'portfolio') return send(403)
+    if (req.method !== 'GET') {
+      if (req.headers.origin !== 'http://' + loopback) return send(403)
+      if (req.method !== 'POST' && req.method !== 'DELETE') return send(405)
+      sharePortfolio = req.method === 'POST'
+    }
+    return send(200, JSON.stringify(sharePortfolio), 'application/json')
+  }
   if (page === 'speech') {
     if (req.method !== 'POST') return send(405)
     if (req.headers['x-sightline'] !== 'voice' || req.headers.origin !== 'http://' + req.headers.host) {
@@ -72,6 +82,23 @@ const server = createServer(async (req, res) => {
     }
   }
   if (req.method !== 'GET') return send(405)
+  const account = /^portfolio(?:\/([a-f0-9-]{36})(?:\/(\d+)\/(1|5|15|60|240|1440))?)?$/.exec(page)
+  if (account) {
+    const denied = () => send(403, JSON.stringify({ error: 'Enable Share portfolio on your desktop.' }), 'application/json')
+    if (req.headers['x-sightline'] !== 'portfolio' || (receiver && !sharePortfolio)) return denied()
+    try {
+      const snapshot = await ibkrPortfolio(account[1])
+      if (receiver && !sharePortfolio) return denied()
+      if (!account[2]) return send(200, JSON.stringify(snapshot), 'application/json')
+      const holding = snapshot.holdings.find(row => row.contractId === Number(account[2]))
+      if (!holding) throw Error('Position unavailable. Refresh your portfolio.')
+      const history = await ibkrHistory(holding.symbol, Number(account[3]), holding.contractId)
+      if (receiver && !sharePortfolio) return denied()
+      return send(200, JSON.stringify(history), 'application/json')
+    } catch (error) {
+      return send(503, JSON.stringify({ error: error.message }), 'application/json')
+    }
+  }
   if (page.startsWith('ibkr/')) {
     // Only the local app or a paired receiver can request a supported chart.
     if (req.headers['x-sightline'] !== 'chart') return send(403)

@@ -18,16 +18,70 @@ interface History {
   frozen: boolean
 }
 
-export async function loadMarket(ibkr: boolean, symbol: string, minutes: number, signal: AbortSignal) {
-  if (!ibkr) {
+export type Provider = 'stock' | 'ibkr' | 'kraken'
+
+interface StockBar {
+  timestamp: string
+  open: string
+  high: string
+  low: string
+  close: string
+}
+
+export async function stockHistory(symbol: string, minutes: number, signal: AbortSignal) {
+  const frame = new Map([[1, '1min'], [5, '5min'], [15, '15min'], [60, '1hour'], [1440, '1day']]).get(minutes)
+  if (!frame || !/^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol)) throw Error('Unsupported US stock or interval.')
+  const today = new Date()
+  const days = minutes === 1440 ? 120 : minutes === 60 ? 14 : 7
+  const start = new Date(today.getTime() - days * 86400000)
+  const params = new URLSearchParams({
+    timeframe: frame, limit: '1000', start: start.toISOString().slice(0, 10), end: today.toISOString().slice(0, 10)
+  })
+  const url = 'https://fintable.io/api/v2/prices/' + symbol + '/history?'
+  let response = await fetch(url + params, { signal })
+  if (!response.ok) throw Error('Fintable history unavailable for this symbol. Try another interval.')
+  let { data } = await response.json()
+  // History is oldest first. Narrow a capped minute window to the latest session.
+  if (minutes === 1 && data?.bars?.length === 1000) {
+    for (let offset = 0; offset < days; offset++) {
+      const date = new Date(today.getTime() - offset * 86400000).toISOString().slice(0, 10)
+      params.set('start', date)
+      response = await fetch(url + params, { signal })
+      if (response.status === 404) continue
+      if (!response.ok) throw Error('Fintable minute bars unavailable.')
+      data = (await response.json()).data
+      if (data?.bars?.length >= 2) break
+    }
+  }
+  if (data?.symbol !== symbol || data.timeframe !== frame || data.currency !== 'USD' || !Array.isArray(data.bars)) {
+    throw Error('Unexpected stock history response.')
+  }
+  let previous = 0
+  const bars: Candle[] = data.bars.slice(-48).map((row: StockBar) => {
+    const time = Math.floor(Date.parse(row.timestamp) / 1000) as UTCTimestamp
+    const [open, high, low, close] = [row.open, row.high, row.low, row.close].map(Number)
+    if (![time, open, high, low, close].every(Number.isFinite) || time <= previous ||
+        low <= 0 || low > Math.min(open, close) || high < Math.max(open, close)) {
+      throw Error('Invalid Fintable bar.')
+    }
+    previous = time
+    return { time, open, high, low, close }
+  })
+  if (bars.length < 2) throw Error('No recent bars for this stock.')
+  return { bars, source: 'Fintable · IEX history' }
+}
+
+export async function loadMarket(provider: Provider, symbol: string, minutes: number, signal: AbortSignal, holdingPath?: string) {
+  if (provider === 'stock') return stockHistory(symbol, minutes, signal)
+  if (provider === 'kraken') {
     const response = await fetch(marketUrl(symbol, minutes), { signal, cache: 'no-store' })
     if (!response.ok) throw Error('Kraken unavailable')
     return { bars: candles(await response.json(), minutes), source: 'Kraken' }
   }
-  const response = await fetch('./ibkr/' + symbol + '/' + minutes, {
-    signal, cache: 'no-store', headers: { 'X-Sightline': 'chart' }
+  const response = await fetch((holdingPath || './ibkr/' + symbol) + '/' + minutes, {
+    signal, cache: 'no-store', headers: { 'X-Sightline': holdingPath ? 'portfolio' : 'chart' }
   })
-  if (response.status === 503) throw Error((await response.json()).error)
+  if (response.status === 503 || response.status === 403) throw Error((await response.json()).error)
   if (!response.ok) throw Error('Reconnect to the Sightline desktop app.')
   const { bars, delayed, frozen }: History = await response.json()
   const flags = ['IBKR']

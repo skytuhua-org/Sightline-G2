@@ -17,8 +17,9 @@
     },
     {
       "name": "network",
-      "desc": "Load public Kraken market candles and open the selected chart on TradingView.",
+      "desc": "Fetch stock bars from Fintable, crypto from Kraken and open charts on TradingView.",
       "whitelist": [
+        "https://fintable.io",
         "https://api.kraken.com",
         "https://www.tradingview.com"
       ]
