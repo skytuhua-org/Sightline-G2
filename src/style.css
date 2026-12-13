@@ -158,6 +158,23 @@ header { min-height: 62px; flex-wrap: wrap; padding-block: 8px }
 #providers { flex: 2 1 200px; gap: 2px; border: 1px solid var(--border); border-radius: 9px }
 #market { flex: 1 1 112px; min-width: 0 }
 #portfolio { width: 100%; min-width: 0; font-variant-numeric: tabular-nums }
+#overview { width: 100%; font-variant-numeric: tabular-nums }
+#indices { margin: 12px 0 24px }
+#indices button {
+  display: grid;
+  grid-template-columns: 1fr minmax(60px, 144px) 1fr;
+  padding: 14px 0;
+  width: 100%;
+  text-align: left;
+  border-radius: 0;
+  border-top: 1px solid var(--border);
+  font-size: 16px;
+  color: inherit;
+}
+#indices div { text-align: right }
+#indices span { display: block; font-size: 14px }
+#indices canvas { width: 100%; height: auto }
+#indices strong { overflow-wrap: anywhere }
 .portfolio-head { align-items: end; margin-bottom: 12px }
 .portfolio-head label { flex: 1; min-width: 0 }
 #portfolioNote, #importHelp { overflow-wrap: anywhere; margin-bottom: 12px }
@@ -239,6 +256,7 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 3p
     gap: 3px;
   }
   #mode svg { width: 23px; height: 23px }
+  #mode:has([value=tab]:not([hidden])) button { font-size: clamp(10px, 2.8vw, 12px); padding-inline: 0 }
   #controls { gap: 10px }
   #image, #tab { flex-direction: column; align-items: stretch }
   #chartTools { gap: 4px }

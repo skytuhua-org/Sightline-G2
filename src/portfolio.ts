@@ -310,6 +310,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   }
   return {
     stop,
+    get statement() { return statement },
     get canRefresh() { return paired && !statement },
     get overview() { return page === 0 || !current },
     get accounts() { return current?.accounts ?? [] },

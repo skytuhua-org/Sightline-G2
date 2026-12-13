@@ -7,6 +7,7 @@ import { chartFrame, decode, message, mirrorFrame, plot, preview, quote } from '
 import { pair, receive, share } from './mirror.ts'
 import { glasses } from './glasses.ts'
 import { glassMenu, type Choice } from './menu.ts'
+import { marketOverview } from './overview.ts'
 import { findMarket } from './search.ts'
 import { voiceSearch } from './voice.ts'
 
@@ -45,6 +46,7 @@ previewToggle.onclick = () => {
 let mode = 'market'
 let provider: Provider = 'stock'
 let selected: Selection | undefined
+let fromOverview = false
 const chartTab = document.querySelector<HTMLButtonElement>('#mode [value="tab"]')!
 let sharedFrame: HTMLCanvasElement | undefined
 let previousMode = 'market'
@@ -91,7 +93,8 @@ const output = glasses((status, ready) => {
     voice.cancel()
     if (menu.active) return menu.back()
     if (mode === 'tab') return setMode(previousMode)
-    if (mode === 'image') return resumeMarket()
+    if (mode === 'image' || mode === 'overview') return resumeMarket()
+    if (mode === 'market' && fromOverview) return setMode('overview')
     if (mode === 'portfolio' && !dashboard.overview) return dashboard.reset()
     if (mode === 'market' && selected) return setMode('portfolio')
     if (mode === 'portfolio' && role === 'standalone') return resumeMarket()
@@ -99,6 +102,10 @@ const output = glasses((status, ready) => {
     return
   }
   if (mode === 'image' && action === 'tap') return resumeMarket()
+  if (mode === 'overview') {
+    if (action !== 'hold' && action !== 'release') overview.gesture(action)
+    return
+  }
   if (action === 'tap' && sharedFrame && mode === 'tab') {
     setMode(previousMode)
     return
@@ -127,6 +134,7 @@ function returnToView() {
 
 function resumeMarket() {
   selected = undefined
+  fromOverview = false
   provider = lastMarket
   populateSymbols(lastSymbols[provider])
   setMode('market')
@@ -147,6 +155,7 @@ function openMenu() {
       dashboard.reset()
       setMode('portfolio')
     }])
+    options.push(['Market overview', () => setMode('overview')])
     options.push(['Interval · ' + labels[interval], () => {
       const periods: Choice[] = []
       labels.forEach((label, index) => {
@@ -193,6 +202,7 @@ function search(text: string) {
     return
   }
   selected = undefined
+  fromOverview = false
   provider = match.ibkr ? (provider === 'ibkr' && stocks.includes(match.symbol) ? 'ibkr' : 'stock') : 'kraken'
   populateSymbols(match.symbol)
   setMode('market')
@@ -200,7 +210,15 @@ function search(text: string) {
 }
 
 const voice = voiceSearch(() => output.bridge, search)
+const overview = marketOverview(element('indices'), frame => render(frame, ''), ticker => {
+  fromOverview = true
+  selected = undefined
+  provider = 'stock'
+  populateSymbols(ticker)
+  setMode('market')
+})
 const dashboard = portfolio(render, selection => {
+  fromOverview = false
   selected = selection
   provider = selection.holding.contractId ? 'ibkr' : 'stock'
   query.value = ''
@@ -267,7 +285,7 @@ function selectMarket() {
   element('providers').querySelector<HTMLButtonElement>('[value="ibkr"]')!.disabled = !supported
   element('providers').querySelector<HTMLButtonElement>('[value="stock"]')!.disabled = !!holding && !hasUSChart(holding)
   const market = symbol.value
-  if (!selected) {
+  if (!selected && !fromOverview) {
     lastMarket = provider
     lastSymbols[provider] = market
   }
@@ -293,7 +311,7 @@ function selectMarket() {
     try {
       const { bars, source } = await loadMarket(provider, market, period, controller.signal, holdingPath)
       if (controller.signal.aborted) return
-      if (role === 'standalone' && !selected) {
+      if (role === 'standalone' && !selected && !fromOverview) {
         try { localStorage.setItem('lastChart', JSON.stringify({ provider, market, interval, style })) } catch {}
       }
       error.textContent = ''
@@ -337,26 +355,30 @@ function setMode(value: string) {
   voice.cancel()
   if (value === 'tab' && mode !== 'tab') previousMode = mode
   dashboard.stop()
+  overview.stop()
   mode = value
   cancelMarket()
   stopSharing?.()
   error.textContent = ''
-  for (const id of ['portfolio', 'market', 'image', 'tab']) element(id).hidden = id !== mode
+  for (const id of ['portfolio', 'market', 'image', 'tab', 'overview']) element(id).hidden = id !== mode
   if (role === 'receiver') element('tab').hidden = true
   element('heading').textContent = mode === 'portfolio' ? 'Portfolio' : mode === 'image' ? 'Snapshot' : 'TradingView'
   previewToggle.hidden = mode !== 'portfolio'
-  element('display').hidden = mode === 'portfolio' && previewToggle.getAttribute('aria-expanded') !== 'true'
+  element('display').hidden = mode === 'overview' || (mode === 'portfolio' && previewToggle.getAttribute('aria-expanded') !== 'true')
   element('receiving').hidden = !(role === 'receiver' && mode === 'tab')
   element('providers').hidden = mode !== 'market'
   element('chartTools').hidden = mode !== 'market'
   element('search').hidden = mode !== 'market' && (mode !== 'portfolio' || role === 'standalone')
   element('gestures').hidden = mode !== 'market' && mode !== 'portfolio'
-  openChart.hidden = mode === 'portfolio'
+  openChart.hidden = mode === 'portfolio' || mode === 'overview'
   pressed('mode', mode)
   if (mode === 'portfolio') {
     element('swipeHint').textContent = 'Review holdings'
     element('tapHint').textContent = role === 'standalone' ? 'Markets or holding chart' : 'Menu or holding chart'
     dashboard.start()
+  } else if (mode === 'overview') {
+    element('heading').textContent = 'Market overview'
+    overview.start(dashboard.statement?.holdings ?? [])
   } else if (mode === 'market') selectMarket()
   else if (mode === 'tab' && sharedFrame) render(sharedFrame, 'TradingView tab · desktop')
   else if (mode === 'image') {
@@ -500,7 +522,7 @@ if (role === 'standalone') {
 }
 setMode(role === 'standalone' ? 'market' : 'portfolio')
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && (mode === 'portfolio' || mode === 'market')) setMode(mode)
+  if (!document.hidden && ['portfolio', 'market', 'overview'].includes(mode)) setMode(mode)
 })
 if (role === 'receiver') {
   receive((frame, status) => {

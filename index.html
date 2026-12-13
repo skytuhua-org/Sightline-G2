@@ -32,7 +32,11 @@
           </button>
           <button value="market" aria-pressed="true" aria-controls="market">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18 10 10l4 4 7-9m-7 0h7v7"/></svg>
-            Markets
+            Charts
+          </button>
+          <button value="overview" aria-controls="overview">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m5 10V4m6 16V12m5 8V6"/></svg>
+            Overview
           </button>
           <button value="tab" aria-controls="tab" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20m-16-2.5h.1m3 0h.1"/></svg>
@@ -91,6 +95,11 @@
       <p role="alert" id="error"></p>
       <p role="status" id="connection" hidden>Desktop disconnected. Check Wi-Fi. If Sightline restarted, scan the new QR code.</p>
       <div id="controls">
+        <div id="overview" hidden>
+          <p>Daily change and the last 20 trading days</p>
+          <div id="indices"></div>
+          <div id="favorites"></div>
+        </div>
         <div id="portfolio" hidden>
           <div id="gateway" class="portfolio-head">
             <label>IBKR account<select id="account" aria-label="IBKR account" disabled></select></label>

@@ -6,11 +6,13 @@ See US stocks, crypto and your IBKR portfolio on Even G2. Sightline draws up to 
 
 1. Pair G2 in Even Realities 2.2.10 or later. Upload **Sightline.ehpk** in the [Even Hub portal](https://hub.evenrealities.com/login). If the portal assigns a different package ID, update app.json and rebuild using the Develop instructions below.
 2. For a private build use **Even Hub → Me → Apps → Private builds → Install** and launch from the phone. For the glasses menu, promote the build from Private to Beta in Builds. Add your Even account under Testing group, accept the email invite, check that your status is Active, then install under Beta tester. [Beta instructions](https://hub.evenrealities.com/docs/test/beta-testing)
-3. Under **Markets → US stocks**, enter a ticker like NVDA and tap the search icon. On G2, swipe to change symbols and tap for the chart menu. Swipe through the options and tap to select zoom, interval, chart style, source or portfolio. The default view shows 24 bars. Tap **Zoom in** for 12, or cycle through 48 and 24. Double tap for the exit prompt. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.
+3. Under **Charts → US stocks**, enter a ticker like NVDA and tap the search icon. On G2, swipe to change symbols and tap for the chart menu. Swipe through the options and tap to select. The default view shows 24 bars. Tap **Zoom to 12 bars** for wider candles, or cycle through 48 and 24. Double tap to go back. Double tapping the home chart exits the glasses view. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.
 4. In IBKR Mobile, save an English single-account Activity Statement as CSV with NAV, Open Positions, Financial Instrument Information and the Realized & Unrealized Performance Summary. In Sightline choose **Portfolio → Import IBKR statement** or **Paste statement text**. The portfolio reflects the statement period. Import a newer statement to update it. The parsed snapshot stays in memory on this device until cleared or the page closes. [IBKR Mobile statements](https://www.ibkrguides.com/iphone/statements.htm)
 5. Swipe from the G2 overview to browse four holdings per page. Tap a highlighted holding to open its chart, then swipe to return. On your phone, tap a position to expand its details or tap **Chart** beside it. The public feed needs a recognizable US listing in USD. Opening a chart sends that ticker to the price provider.
 
-US stock history comes from [Fintable](https://fintable.io/docs) and covers IEX trades. It may be cached or delayed. Sightline checks every minute at 1m, 5m, 15m, 1h and 1D. **Kraken** checks public USD crypto prices every 15 seconds and also supports 4h. Tap the G2 chart for its source and last bar time in UTC. **Snapshot** displays a static chart image saved with TradingView's camera button.
+**Overview** shows SPY, QQQ and up to two other eligible US stocks ranked by absolute position value in your imported statement. Each sparkline covers up to 20 trading days. Daily change compares the two latest daily closes. Swipe to select a row and tap for the chart. Double tap to return.
+
+US stock history comes from [Fintable](https://fintable.io/docs) and covers IEX trades. It may be cached or delayed. Sightline checks every minute at 1m, 5m, 15m, 1h and 1D. **Crypto** checks Kraken's public USD prices every 15 seconds and also supports 4h. **Snapshot** displays a static chart image saved with TradingView's camera button.
 
 Keep Even running. iOS can suspend updates when locked or backgrounded, especially on private builds. Sightline refreshes markets and portfolios on return and remembers the standalone chart settings when storage is available. [Even lifecycle](https://hub.evenrealities.com/docs/build/background-lifecycle)
 
@@ -37,7 +39,7 @@ Check **Portfolio** on the desktop first. Enable **Share portfolio** only on tru
 
 Open a stock holding to chart its IBKR contract. You can switch to **US stocks** for supported USD listings. Under **Markets → IBKR**, the preset list includes AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, SPY, QQQ and IWM. Anyone with the pairing link can request these public-symbol charts while the Gateway is signed in. Stop the server to revoke the link.
 
-The chart shows the latest bar timestamp in UTC. It checks for new data every 15 seconds and flags delayed, frozen and unknown availability. Closed sessions can show older prices.
+Sightline checks IBKR prices every 15 seconds and flags delayed, frozen and unknown availability on the phone. Closed sessions can show older prices.
 
 ## Voice search in the Even iOS app
 
