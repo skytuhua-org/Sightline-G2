@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hasUSChart, parseStatement } from '../src/statement.ts'
+import { chartSymbol, hasUSChart, parseStatement } from '../src/statement.ts'
 import { stockHistory } from '../src/market.ts'
 
 const csv = `Statement,Header,Field Name,Field Value
@@ -39,6 +39,36 @@ test('a statement uses only identifiable US listings for public charts', () => {
   assert.ok(hasUSChart(parseStatement(listed).holdings[0]))
   assert.ok(!hasUSChart(parseStatement(csv + header + instrument + 'LSE').holdings[0]))
   assert.ok(!hasUSChart(parseStatement(listed + instrument + 'LSE').holdings[0]))
+  const berkshire = csv.replace('AMD', 'BRK B') + header + '\nFinancial Instrument Information,Data,Stocks,"BRK.B, BRK-B",NYSE'
+  const row = parseStatement(berkshire).holdings[0]
+  assert.equal(chartSymbol(row.symbol), 'BRK.B')
+  assert.ok(hasUSChart(row))
+})
+
+test('rejects combined periods, lot-only exports and missing currency', () => {
+  assert.throws(() => parseStatement(csv + '\n' + csv), /one statement/)
+  assert.throws(() => parseStatement(csv.replace('Summary,Stocks', 'Lot,Stocks')), /summaries/)
+  assert.throws(() => parseStatement(csv.replace('USD,AMD', ',AMD')), /format/)
+})
+
+test('assigns realized amounts in base currency only for a unique stock match', () => {
+  const performance = '\nRealized & Unrealized Performance Summary,Data,Stocks,AMD,40,-50,-10'
+  const input = csv.replace('Base Currency,USD', 'Base Currency,EUR')
+  const row = parseStatement(input + performance).holdings[0]
+  assert.equal(row.realized, 40)
+  assert.equal(row.realizedCurrency, 'EUR')
+  assert.equal(parseStatement(input + performance + performance).holdings[0].realized, null)
+})
+
+test('a capped minute response is never reused if narrower requests fail', async t => {
+  const bars = Array.from({ length: 1000 }, (_, index) => ({
+    timestamp: new Date(1700000000000 + index * 60000).toISOString(),
+    open: '98', high: '100', low: '95', close: '99'
+  }))
+  const data = { symbol: 'AMD', timeframe: '1min', currency: 'USD', bars }
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }))
+  request.mock.mockImplementationOnce(async () => Response.json({ data }))
+  await assert.rejects(stockHistory('AMD', 1), /Recent minute/)
 })
 
 test('stock history uses the most recent 48 valid bars and rejects a mismatched response', async t => {

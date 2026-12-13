@@ -19,7 +19,7 @@ const layout = {
   })]
 }
 
-type Action = 'tap' | 'hold' | 'release' | 'cancel' | 1 | -1
+type Action = 'tap' | 'back' | 'hold' | 'release' | 'cancel' | 1 | -1
 
 export function glasses(status: (text: string, ready: boolean) => void, gesture: (action: Action) => void) {
   let bridge: EvenAppBridge | undefined
@@ -36,6 +36,7 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
     if (!bridge || busy || !connected || !active || !latest || retry !== undefined) return
     busy = true
     const host = bridge
+    const watchdog = window.setTimeout(() => status('G2 stalled · reopen in Even Hub', false), 15000)
     try {
       if (!created) {
         const result = await host.createStartUpPageContainer(new CreateStartUpPageContainer(layout))
@@ -69,6 +70,7 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
         refresh()
       }, 4000)
     } finally {
+      clearTimeout(watchdog)
       busy = false
       if (latest && connected && active && rebuild) void flush()
     }
@@ -100,16 +102,14 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
     host.onEvenHubEvent(event => {
       const input = event.sysEvent ?? event.textEvent
       if (!input) return
-      switch (input.eventType ?? Event.CLICK_EVENT) {
+      // The OS omits the default click enum on some system events.
+      switch (input.eventType ?? (event.sysEvent ? Event.CLICK_EVENT : undefined)) {
         case Event.SCROLL_TOP_EVENT: gesture(-1); break
         case Event.SCROLL_BOTTOM_EVENT: gesture(1); break
         case Event.CLICK_EVENT: gesture('tap'); break
         case Event.LONG_PRESS_EVENT: gesture('hold'); break
         case Event.LONG_PRESS_RELEASE_EVENT: gesture('release'); break
-        case Event.DOUBLE_CLICK_EVENT:
-          gesture('cancel')
-          void host.shutDownPageContainer(1)
-          break
+        case Event.DOUBLE_CLICK_EVENT: gesture('back'); break
         case Event.FOREGROUND_EXIT_EVENT:
         case Event.SYSTEM_EXIT_EVENT:
         case Event.ABNORMAL_EXIT_EVENT:

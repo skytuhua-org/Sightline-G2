@@ -1,0 +1,60 @@
+import { canvas } from './display.ts'
+
+export type Choice = [label: string, run: () => void]
+
+export function glassMenu(show: (frame: HTMLCanvasElement) => void) {
+  let choices: Choice[] = []
+  let cursor = 0
+  let title = ''
+
+  function draw() {
+    const ctx = canvas().getContext('2d')!
+    ctx.fillStyle = 'black'
+    ctx.fillRect(0, 0, 576, 288)
+    ctx.fillStyle = 'white'
+    ctx.font = 'bold 23px sans-serif'
+    ctx.fillText(title, 10, 26, 460)
+    ctx.textAlign = 'right'
+    ctx.fillText((cursor + 1) + ' / ' + choices.length, 566, 26)
+    ctx.textAlign = 'left'
+    const first = Math.max(0, Math.min(cursor - 2, choices.length - 5))
+    choices.slice(first, first + 5).forEach(([label], index) => {
+      const active = cursor === first + index
+      const top = 39 + index * 49
+      if (active) {
+        ctx.fillStyle = 'white'
+        ctx.fillRect(2, top, 572, 46)
+      }
+      ctx.fillStyle = active ? 'black' : 'white'
+      ctx.font = 'bold 27px sans-serif'
+      ctx.fillText(label, 15, top + 33, 544)
+    })
+    show(ctx.canvas)
+  }
+
+  return {
+    get active() { return choices.length > 0 },
+    open(heading: string, options: Choice[], selectedIndex = 0) {
+      title = heading
+      choices = options
+      cursor = selectedIndex
+      draw()
+    },
+    close() { choices = [] },
+    back() {
+      const back = choices[choices.length - 1][1]
+      choices = []
+      back()
+    },
+    navigate(action: number | 'tap') {
+      if (action === 'tap') {
+        const run = choices[cursor][1]
+        choices = []
+        run()
+        return
+      }
+      cursor = (cursor + action + choices.length) % choices.length
+      draw()
+    }
+  }
+}

@@ -43,6 +43,7 @@ export async function stockHistory(symbol: string, minutes: number, signal: Abor
   let { data } = await response.json()
   // History is oldest first. Narrow a capped minute window to the latest session.
   if (minutes === 1 && data?.bars?.length === 1000) {
+    data = undefined
     for (let offset = 0; offset < days; offset++) {
       const date = new Date(today.getTime() - offset * 86400000).toISOString().slice(0, 10)
       params.set('start', date)
@@ -50,8 +51,10 @@ export async function stockHistory(symbol: string, minutes: number, signal: Abor
       if (response.status === 404) continue
       if (!response.ok) throw Error('Fintable minute bars unavailable.')
       data = (await response.json()).data
-      if (data?.bars?.length >= 2) break
+      if (data?.bars?.length >= 2 && data.bars.length < 1000) break
+      data = undefined
     }
+    if (!data) throw Error('Recent minute bars unavailable. Choose another interval.')
   }
   if (data?.symbol !== symbol || data.timeframe !== frame || data.currency !== 'USD' || !Array.isArray(data.bars)) {
     throw Error('Unexpected stock history response.')

@@ -28,7 +28,8 @@ function metrics(data: Portfolio): Metric[] {
 function position(row: Holding): Metric[] {
   return [
     ['Quantity', row.quantity], ['Price', row.price], ['Average', row.average],
-    ['Value', row.value], ['Unrealized', row.unrealized, true], ['Realized', row.realized, true]
+    ['Value', row.value], ['Unrealized', row.unrealized, true],
+    [row.realizedCurrency ? 'Realized (' + row.realizedCurrency + ')' : 'Realized', row.realized, true]
   ]
 }
 
@@ -48,18 +49,53 @@ function canChart(row: Holding) {
   return !!row.contractId || hasUSChart(row)
 }
 
-function frame(data: Portfolio, page: number) {
-  const row = data.holdings[page - 1]
-  const items = row ? position(row) : metrics(data).slice(0, 6)
+function frame(data: Portfolio, page: number, paired: boolean) {
   const ctx = canvas().getContext('2d')!
   ctx.fillStyle = 'black'
   ctx.fillRect(0, 0, 576, 288)
+  if (page) {
+    const start = Math.floor((page - 1) / 4) * 4
+    ctx.font = 'bold 22px sans-serif'
+    ctx.fillStyle = 'white'
+    ctx.fillText('Holdings', 9, 26)
+    ctx.textAlign = 'right'
+    ctx.fillText('Value', 355, 26)
+    ctx.fillText('Unrealized P&L', 566, 26)
+    data.holdings.slice(start, start + 4).forEach((row, index) => {
+      const selected = page === start + index + 1
+      const y = 37 + index * 53
+      if (selected) {
+        ctx.fillStyle = 'white'
+        ctx.fillRect(1, y, 574, 51)
+      }
+      ctx.fillStyle = selected ? 'black' : 'white'
+      ctx.textAlign = 'left'
+      ctx.font = 'bold 24px sans-serif'
+      ctx.fillText(row.symbol, 10, y + 22, 165)
+      ctx.font = '18px sans-serif'
+      ctx.fillText(format(['Quantity', row.quantity]) + ' · ' + row.currency, 10, y + 44, 165)
+      ctx.textAlign = 'right'
+      ctx.font = 'bold 25px sans-serif'
+      ctx.fillText(format(['Value', row.value]), 355, y + 34, 168)
+      ctx.fillText(format(['Unrealized', row.unrealized, true]), 566, y + 34, 200)
+    })
+    ctx.fillStyle = 'white'
+    ctx.font = '20px sans-serif'
+    ctx.textAlign = 'left'
+    ctx.fillText(page + ' / ' + data.holdings.length, 10, 277)
+    ctx.textAlign = 'right'
+    const hint = canChart(data.holdings[page - 1]) ? 'Tap for chart' : 'No chart'
+    ctx.fillText(paired ? hint : hint + ' · Hold for overview', 566, 277)
+    return ctx.canvas
+  }
+  const items = metrics(data).slice(0, 6)
   ctx.fillStyle = 'white'
   ctx.font = 'bold 26px sans-serif'
-  ctx.fillText(row ? row.name + ' · ' + row.currency : 'IBKR · ' + data.currency, 10, 29, 430)
+  const account = data.accounts.find(a => a.key === data.selected)?.label ?? ''
+  ctx.fillText('Portfolio · ' + data.currency + '  ' + account, 10, 29, 375)
   ctx.textAlign = 'right'
   ctx.font = 'bold 21px sans-serif'
-  ctx.fillText(page ? page + ' / ' + data.holdings.length : 'Overview', 566, 29, 108)
+  ctx.fillText(data.holdings.length + (data.holdings.length === 1 ? ' holding' : ' holdings'), 566, 29, 165)
   ctx.textAlign = 'left'
   items.forEach((item, index) => {
     const x = index % 2 * 288 + 10
@@ -67,20 +103,23 @@ function frame(data: Portfolio, page: number) {
     ctx.fillStyle = '#aaa'
     ctx.font = '19px sans-serif'
     ctx.fillText(item[0], x, y)
-    ctx.font = 'bold 30px sans-serif'
+    ctx.font = index === 0 ? 'bold 35px sans-serif' : 'bold 30px sans-serif'
     ctx.fillStyle = 'white'
     ctx.fillText(format(item), x, y + 32, 267)
   })
   ctx.font = '18px sans-serif'
-  ctx.fillText(data.period ? 'Statement · ' + data.period : 'Updated ' + new Date(data.asOf).toLocaleTimeString(), 10, 274, 410)
-  if (row && canChart(row)) ctx.fillText('Tap for chart', 448, 274)
-  if (!row && data.holdings.length) ctx.fillText('Swipe to view', 444, 274, 122)
+  ctx.fillText(data.period ?? 'Updated ' + new Date(data.asOf).toLocaleTimeString(), 10, 274, 315)
+  ctx.textAlign = 'right'
+  const tap = paired ? 'Tap for menu' : 'Tap for markets'
+  ctx.fillText(data.holdings.length ? 'Swipe holdings · ' + tap : tap, 566, 274, 230)
   return ctx.canvas
 }
 
 export function portfolio(render: Render, open: (selection: Selection) => void) {
   const account = el('account') as HTMLSelectElement
   const file = el('statement') as HTMLInputElement
+  const csv = el('csv') as HTMLTextAreaElement
+  const paste = el('paste') as HTMLDetailsElement
   const note = el('portfolioNote')
   const filter = el('filter') as HTMLInputElement
   const positions = el('positions')
@@ -109,12 +148,16 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   function draw() {
     if (!current || !active) return
     const status = current.period ? 'IBKR statement · ' + current.period : 'IBKR · ' + current.currency + ' · ' + account.selectedOptions[0].text
-    render(frame(current, page), status)
+    render(frame(current, page, paired), status)
   }
 
   function show(data: Portfolio) {
+    const previous = current?.holdings[page - 1]
     current = data
-    page = Math.min(page, data.holdings.length)
+    if (previous) {
+      page = 1 + data.holdings.findIndex(row => row.symbol === previous.symbol &&
+        row.contractId === previous.contractId && row.currency === previous.currency)
+    } else page = Math.min(page, data.holdings.length)
     account.replaceChildren(...data.accounts.map(a => new Option(a.label, a.key)))
     account.value = data.selected
     account.disabled = data.accounts.length < 2
@@ -125,12 +168,35 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     el('positionsTitle').hidden = false
     filter.hidden = data.holdings.length < 5
     if (filter.hidden) filter.value = ''
+    const expanded = new Set(Array.from(positions.querySelectorAll('details[open]'), item => item.id))
     positions.replaceChildren(...data.holdings.map((row, index) => {
       const section = document.createElement('div')
       section.className = 'position'
-      const title = document.createElement('h3')
-      title.textContent = [row.name, row.exchange, row.currency].filter(Boolean).join(' · ')
-      section.append(title)
+      const details = document.createElement('details')
+      details.id = 'position-' + (row.contractId ?? index)
+      details.open = expanded.has(details.id)
+      const summary = document.createElement('summary')
+      const title = document.createElement('strong')
+      title.textContent = row.symbol
+      const subtitle = document.createElement('span')
+      subtitle.textContent = format(['Quantity', row.quantity]) + ' × ' + format(['Price', row.price]) + ' ' + row.currency
+      const name = document.createElement('div')
+      name.append(title, subtitle)
+      const value = document.createElement('div')
+      const total = document.createElement('strong')
+      total.textContent = format(['Value', row.value])
+      const change = document.createElement('span')
+      change.textContent = format(['Unrealized', row.unrealized, true])
+      change.setAttribute('aria-label', 'Unrealized P&L ' + change.textContent)
+      if (row.unrealized) change.className = row.unrealized > 0 ? 'gain' : 'loss'
+      value.append(total, change)
+      summary.append(name, value)
+      const info = document.createElement('p')
+      info.textContent = [row.name, row.exchange, row.currency].filter(Boolean).join(' · ')
+      const stats = document.createElement('div')
+      stats.className = 'stats'
+      stats.append(...position(row).filter(item => !data.period || item[1] !== null).map(cell))
+      details.append(summary, info, stats)
       const action = document.createElement('button')
       action.textContent = canChart(row) ? 'Chart' : 'No chart'
       action.setAttribute('aria-label', action.textContent + ' for ' + row.symbol)
@@ -139,7 +205,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
         page = index + 1
         open({ holding: row, account: data.selected })
       }
-      section.append(action, ...position(row).filter(item => !data.period || item[1] !== null).map(cell))
+      section.append(details, action)
       return section
     }))
     filterPositions()
@@ -172,7 +238,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     if (statement) return show(statement)
     if (!paired) {
       note.textContent = 'View your holdings and P&L from a statement.'
-      render(message('IBKR portfolio', 'Choose a statement on iPhone'), 'Waiting for CSV')
+      render(message('Import a statement on iPhone', 'Tap to return to markets'), 'Waiting for CSV')
       return
     }
     if (!current) {
@@ -211,22 +277,32 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   }
   el('reload').onclick = refresh
   el('importStatement').onclick = () => file.click()
-  file.onchange = async () => {
-    const input = file.files?.[0]
-    file.value = ''
-    if (!input) return
+  async function importStatement(input: Blob) {
     try {
       if (input.size > 10 * 1024 * 1024) throw Error('Choose a CSV smaller than 10 MB.')
-      statement = parseStatement(await input.text())
+      const text = await input.text()
+      if (!active) return
+      statement = parseStatement(text)
+      csv.value = ''
+      paste.open = false
       filter.value = ''
       page = 0
+      clear()
       void refresh()
     } catch (error) {
       note.textContent = error instanceof Error ? error.message : 'Unable to import statement.'
     }
+    window.scrollTo(0, 0)
+  }
+  el('importText').onclick = () => importStatement(new Blob([csv.value]))
+  file.onchange = () => {
+    const input = file.files?.[0]
+    file.value = ''
+    if (input) void importStatement(input)
   }
   el('clearStatement').onclick = () => {
     statement = undefined
+    csv.value = ''
     filter.value = ''
     page = 0
     clear()
@@ -234,16 +310,24 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   }
   return {
     stop,
+    get canRefresh() { return paired && !statement },
+    get overview() { return page === 0 || !current },
+    get accounts() { return current?.accounts ?? [] },
+    chooseAccount(key: string) {
+      account.value = key
+      account.dispatchEvent(new Event('change'))
+    },
+    reset() { page = 0; draw() },
     start() { active = true; void refresh() },
     gesture(action: 'tap' | number) {
       if (!current || !current.holdings.length) return
       const count = current.holdings.length + 1
       const holding = current.holdings[page - 1]
-      if (action === 'tap' && holding && canChart(holding)) {
-        open({ holding, account: current.selected })
+      if (action === 'tap') {
+        if (holding && canChart(holding)) open({ holding, account: current.selected })
         return
       }
-      page = (page + (action === 'tap' ? 1 : action) + count) % count
+      page = (page + action + count) % count
       draw()
     }
   }

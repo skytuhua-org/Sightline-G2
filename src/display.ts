@@ -1,4 +1,4 @@
-import { createChart, CandlestickSeries, AreaSeries, ColorType, type Time } from 'lightweight-charts'
+import { createChart, CandlestickSeries, LineSeries, ColorType, type Time } from 'lightweight-charts'
 import type { Candle } from './market.ts'
 
 export function canvas(width = 576, height = 288) {
@@ -34,68 +34,87 @@ export function message(title: string, detail: string) {
   return ctx.canvas
 }
 
-export function chartFrame(data: Candle[], market: string, period: string, style: string, source: string, currency = 'USD') {
-  const ctx = blank()
+export function quote(data: Candle[], currency = 'USD') {
   const last = data[data.length - 1]
   const change = Number((100 * (last.close / last.open - 1)).toFixed(2))
   const precision = last.close >= 10 ? 2 : last.close >= 1 ? 4 : 5
   const price = last.close.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision })
+  return {
+    price: (currency === 'USD' ? '$' : currency + ' ') + price,
+    percent: (change > 0 ? '+' : '') + change.toFixed(2) + '%',
+    change, precision
+  }
+}
+
+export function chartFrame(data: Candle[], market: string, period: string, style: string, count: number, currency = 'USD') {
+  const ctx = blank()
+  const { price, percent } = quote(data, currency)
   ctx.font = 'bold 25px sans-serif'
-  ctx.fillText(market + '  ' + period, 7, 24, 184)
+  ctx.fillText(market + '  ' + period, 7, 18, 184)
   ctx.font = 'bold 31px sans-serif'
   ctx.textAlign = 'right'
-  ctx.fillText((currency === 'USD' ? '$' : currency + ' ') + price, 415, 24, 214)
+  ctx.fillText(price, 415, 18, 214)
   ctx.font = 'bold 24px sans-serif'
-  ctx.fillText((change > 0 ? '+' : '') + change.toFixed(2) + '%', 566, 24, 138)
+  ctx.fillText(percent, 566, 18, 138)
 
   // A real attached container lets Lightweight Charts measure fonts and pixel ratio.
   const container = document.createElement('div')
-  container.style.cssText = 'position:fixed;left:-2000px;top:0;width:576px;height:210px'
+  container.style.cssText = 'position:fixed;left:-2000px;top:0;width:576px;height:252px'
   document.body.append(container)
+  try {
+    const chart = plot(container, data.slice(-count), period, style, true)
+    try {
+      ctx.drawImage(chart.takeScreenshot(), 0, 36, 576, 252)
+    } finally {
+      chart.remove()
+    }
+  } finally {
+    container.remove()
+  }
+  return ctx.canvas
+}
+
+export function plot(container: HTMLElement, data: Candle[], period: string, style: string, glasses = false) {
+  const { precision } = quote(data)
   const chart = createChart(container, {
-    width: 576, height: 210,
-    layout: { background: { type: ColorType.Solid, color: '#000' }, textColor: '#ddd', fontSize: 20, attributionLogo: false },
-    grid: { vertLines: { visible: false }, horzLines: { color: '#364038' } },
+    autoSize: !glasses,
+    layout: {
+      background: { type: ColorType.Solid, color: glasses ? '#000' : '#ffffff' },
+      textColor: glasses ? '#ddd' : '#52617a', fontSize: glasses ? 19 : 12, attributionLogo: false
+    },
+    grid: { vertLines: { visible: false }, horzLines: { color: glasses ? '#363636' : '#e6ebf2' } },
     timeScale: {
-      visible: true, borderVisible: false, timeVisible: period !== '1D', secondsVisible: false,
+      visible: !glasses, borderVisible: false, timeVisible: period !== '1D', secondsVisible: false,
+      lockVisibleTimeRangeOnResize: true,
       tickMarkFormatter: (time: Time) => {
         const iso = new Date(Number(time) * 1000).toISOString()
         return period === '1D' || period === '4h' ? iso.slice(5, 10) : iso.slice(11, 16)
       }
     },
-    rightPriceScale: { borderVisible: false, scaleMargins: { top: .12, bottom: .12 } },
+    rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: .06, bottom: .06 } },
     handleScroll: false, handleScale: false
   })
   try {
     const priceFormat = { type: 'price' as const, precision, minMove: 10 ** -precision }
-    const common = { priceFormat, priceLineVisible: true, priceLineColor: '#888', lastValueVisible: false }
+    const up = glasses ? '#fff' : '#2257d5'
+    const down = glasses ? '#fff' : '#ce4654'
+    const common = { priceFormat, priceLineVisible: true, priceLineColor: '#8491a6', lastValueVisible: false }
     if (style === 'line') {
-      const series = chart.addSeries(AreaSeries, {
-        ...common, lineColor: '#fff', lineWidth: 3, topColor: '#666', bottomColor: '#080808'
-      })
+      const series = chart.addSeries(LineSeries, { ...common, color: up, lineWidth: glasses ? 3 : 2 })
       series.setData(data.map(bar => ({ time: bar.time, value: bar.close })))
     } else {
       const series = chart.addSeries(CandlestickSeries, {
-        ...common, upColor: '#000', downColor: '#fff',
-        borderUpColor: '#fff', borderDownColor: '#fff', wickUpColor: '#fff', wickDownColor: '#fff'
+        ...common, upColor: glasses ? '#000' : up, downColor: down,
+        borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down
       })
       series.setData(data)
     }
     chart.timeScale().fitContent()
-    ctx.drawImage(chart.takeScreenshot(), 0, 46, 576, 210)
-  } finally {
+    return chart
+  } catch (error) {
     chart.remove()
-    container.remove()
+    throw error
   }
-  ctx.fillStyle = '#ccc'
-  ctx.font = '20px sans-serif'
-  ctx.textAlign = 'left'
-  const legend = source + '  /  ' + data.length + ' bars'
-  ctx.fillText(ctx.measureText(legend).width > 308 ? source : legend, 8, 273, 308)
-  ctx.textAlign = 'right'
-  const barTime = new Date(last.time * 1000).toISOString().slice(0, 16).replace('T', ' ')
-  ctx.fillText(barTime + ' UTC', 567, 273, 235)
-  return ctx.canvas
 }
 
 // Normalize a dark or light chart to black background with 16 levels of green on G2.
