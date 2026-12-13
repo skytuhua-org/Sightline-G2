@@ -1,0 +1,233 @@
+import { loadMarket, markets, type Provider } from './market.ts'
+
+interface Instrument {
+  provider: 'stock' | 'kraken'
+  symbol: string
+}
+
+interface Target extends Instrument {
+  direction: 'above' | 'below'
+  target: number
+  created: number
+}
+
+export type PriceAlert = Omit<Target, 'created'> & { price: number }
+
+const storageKey = 'sightline.alerts.v1'
+const limit = 5
+const minute = 60_000
+
+function supported(provider: Provider, symbol: string): provider is Instrument['provider'] {
+  if (typeof symbol !== 'string') return false
+  return provider === 'stock' ? /^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol)
+    : provider === 'kraken' && markets.includes(symbol)
+}
+
+function key(item: Instrument) {
+  return item.provider + ':' + item.symbol
+}
+
+function duplicate(items: Target[], item: Target) {
+  return items.some(other => key(other) === key(item) &&
+    other.direction === item.direction && other.target === item.target)
+}
+
+function restore() {
+  const saved = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
+  const items: Target[] = []
+  if (!Array.isArray(saved)) return items
+  for (const item of saved) {
+    if (item && supported(item.provider, item.symbol) &&
+        (item.direction === 'above' || item.direction === 'below') &&
+        Number.isFinite(item.target) && item.target > 0 &&
+        Number.isSafeInteger(item.created) && item.created > 0 && item.created <= Date.now() &&
+        !duplicate(items, item)) items.push(item)
+    if (items.length === limit) break
+  }
+  return items
+}
+
+function name(item: Instrument) {
+  return item.symbol + (item.provider === 'kraken' ? ' · Kraken' : ' · US stock')
+}
+
+export function mountAlerts(root: HTMLElement, notify: (alert: PriceAlert) => void | Promise<void>) {
+  root.innerHTML = `
+    <details class="price-alerts">
+      <summary>Price alerts <span></span></summary>
+      <p>Checks every minute while Sightline is open and visible. Each alert fires once. Public prices may be delayed.</p>
+      <form>
+        <strong></strong>
+        <label>Alert when<select>
+          <option value="above">At or above</option>
+          <option value="below">At or below</option>
+        </select></label>
+        <label>Price (USD)<input inputmode="decimal" placeholder="0.00" required></label>
+        <button class="primary">Add alert</button>
+      </form>
+      <ul></ul>
+    </details>
+    <p role="status"></p>`
+  const form = root.querySelector('form')!
+  const input = form.querySelector('input')!
+  const direction = form.querySelector('select')!
+  const status = root.querySelector('p[role=status]')!
+  const list = root.querySelector('ul')!
+  const summary = root.querySelector('span')!
+  let current: Instrument | undefined
+  let targets: Target[] = []
+  let timer: number | undefined
+  let request: AbortController | undefined
+  const unavailable = new Set<string>()
+
+  function setSymbol(provider: Provider, symbol: string) {
+    if (current?.provider === provider && current.symbol === symbol) return
+    current = supported(provider, symbol) ? { provider, symbol } : undefined
+    form.hidden = !current
+    form.querySelector('strong')!.textContent = current ? name(current) : ''
+    input.value = ''
+  }
+
+  function render() {
+    summary.textContent = targets.length ? `(${targets.length}/${limit})` : ''
+    list.replaceChildren(...targets.map(item => {
+      const row = document.createElement('li')
+      const label = document.createElement('div')
+      label.textContent = name(item) + (item.direction === 'above' ? ' ≥ $' : ' ≤ $') + item.target
+      if (unavailable.has(key(item))) {
+        const note = document.createElement('p')
+        note.textContent = 'Waiting for a recent price'
+        label.append(note)
+      }
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.textContent = 'Remove'
+      remove.setAttribute('aria-label', 'Remove ' + label.textContent)
+      remove.onclick = () => {
+        if (save(targets.filter(other => other !== item))) status.textContent = 'Alert removed.'
+      }
+      row.append(label, remove)
+      return row
+    }))
+  }
+
+  function save(next: Target[]) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next))
+    } catch {
+      status.textContent = 'Could not save alerts. Check phone storage and try again.'
+      return false
+    }
+    const wasEmpty = !targets.length
+    targets = next
+    render()
+    if (wasEmpty || !targets.length) restart()
+    return true
+  }
+
+  form.onsubmit = event => {
+    event.preventDefault()
+    if (!current) return
+    const value = input.value.trim().replace(',', '.')
+    const target = Number(value)
+    if (!/^\d*\.?\d+$/.test(value) || !Number.isFinite(target) || target <= 0) {
+      status.textContent = 'Enter a USD price greater than zero.'
+      return
+    }
+    const item: Target = {
+      ...current, target, created: Date.now(),
+      direction: direction.value === 'above' ? 'above' : 'below'
+    }
+    if (duplicate(targets, item)) {
+      status.textContent = 'This alert is already active.'
+    } else if (targets.length >= limit) {
+      status.textContent = 'Remove an alert before adding another.'
+    } else if (save([...targets, item])) {
+      input.value = ''
+      status.textContent = 'Alert saved on this phone.'
+    }
+  }
+
+  async function fire(alert: PriceAlert) {
+    const message = alert.symbol + ' reached $' + alert.price
+    status.textContent = message
+    try {
+      await notify(alert)
+    } catch {
+      if (status.textContent === message) status.textContent += ' · G2 notification failed.'
+    }
+  }
+
+  async function check(instrument: Instrument, snapshot: Target[], signal: AbortSignal) {
+    const { provider, symbol } = instrument
+    const id = key(instrument)
+    let bar
+    try {
+      const { bars } = await loadMarket(provider, symbol, 1, signal)
+      bar = bars.at(-1)!
+      const age = Date.now() - bar.time * 1000
+      if (age < 0 || age > 150_000) throw Error('Stale price')
+    } catch {
+      if (request?.signal === signal && targets.some(item => key(item) === id)) unavailable.add(id)
+      return
+    }
+    if (signal.aborted || document.hidden) return
+    unavailable.delete(id)
+    const price = bar.close
+    for (const item of snapshot) {
+      if (signal.aborted || document.hidden) return
+      if (key(item) !== id || !targets.includes(item) || item.created >= bar.time * 1000 + minute) continue
+      if (item.direction === 'above' ? price < item.target : price > item.target) continue
+      // Persist consumption before calling out, even if the glasses disconnect.
+      if (!save(targets.filter(other => other !== item))) return
+      void fire({ provider, symbol, direction: item.direction, target: item.target, price })
+    }
+  }
+
+  async function poll() {
+    if (document.hidden || !targets.length) return
+    const controller = new AbortController()
+    request = controller
+    const timeout = window.setTimeout(() => controller.abort(), 12_000)
+    const snapshot = targets
+    const unique = new Map(snapshot.map(item => [key(item), item]))
+    unavailable.clear()
+    await Promise.all([...unique.values()].map(item => check(item, snapshot, controller.signal)))
+    window.clearTimeout(timeout)
+    if (request !== controller) return
+    request = undefined
+    render()
+    timer = window.setTimeout(poll, minute)
+  }
+
+  function stop() {
+    window.clearTimeout(timer)
+    request?.abort()
+    request = undefined
+    unavailable.clear()
+  }
+
+  function restart() {
+    stop()
+    void poll()
+  }
+
+  try {
+    targets = restore()
+  } catch {
+    status.textContent = 'Could not load saved alerts.'
+  }
+  form.hidden = true
+  render()
+  document.addEventListener('visibilitychange', restart)
+  void poll()
+
+  return {
+    setSymbol,
+    destroy() {
+      document.removeEventListener('visibilitychange', restart)
+      stop()
+      root.replaceChildren()
+    }
+  }
+}
