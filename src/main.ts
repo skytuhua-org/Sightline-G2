@@ -167,15 +167,16 @@ const output = glasses((status, ready) => {
     if (menu.active) return menu.back()
     if (mode === 'tab') return setMode(previousMode)
     if (mode === 'movers') return setMode('portfolio')
-    if (mode === 'image' || mode === 'overview') return resumeMarket()
     if (mode === 'market' && fromOverview) return setMode('overview')
-    if (mode === 'portfolio' && !dashboard.overview) return dashboard.reset()
     if (mode === 'market' && selected) return setMode(selected.fromMovers ? 'movers' : 'portfolio')
-    if (mode === 'portfolio' && role === 'standalone') return resumeMarket()
-    menu.open('Exit Sightline?', [['Exit', () => { void output.bridge?.shutDownPageContainer(0) }]], returnToView, 1)
+    if (mode === 'portfolio' && !dashboard.overview) return dashboard.reset()
+    return openHomeMenu()
+  }
+  if (menu.active) {
+    if (action !== 'hold' && action !== 'release') menu.navigate(action)
     return
   }
-  if (mode === 'image' && action === 'tap') return resumeMarket()
+  if (mode === 'image' && action === 'tap') return openHomeMenu()
   if (mode === 'overview' || mode === 'movers') {
     if (action !== 'hold' && action !== 'release') {
       if (mode === 'overview') overview.gesture(action)
@@ -195,9 +196,8 @@ const output = glasses((status, ready) => {
   if (action === 'release') return void voice.finish()
   voice.cancel()
   query.value = ''
-  if (menu.active) return menu.navigate(action)
-  if (action === 'tap' && mode === 'portfolio' && dashboard.overview && role === 'standalone') return resumeMarket()
-  if (action === 'tap' && (mode === 'market' || dashboard.overview)) return openMenu()
+  if (action === 'tap' && mode === 'portfolio' && dashboard.overview) return openHomeMenu()
+  if (action === 'tap' && mode === 'market') return openMenu()
   if (mode === 'portfolio') return dashboard.gesture(action)
   if (action === 'tap') return
   if (fromOverview) return setMode('overview')
@@ -257,6 +257,43 @@ function saveChart() {
   } catch {}
 }
 
+function confirmExit() {
+  menu.open('Exit Sightline?', [['Exit', () => { void output.bridge?.shutDownPageContainer(0) }]], openHomeMenu, 1)
+}
+
+function openHomeMenu() {
+  const options: Choice[] = [
+    ['Portfolio stats', () => {
+      dashboard.reset()
+      setMode('portfolio')
+    }],
+    ['Portfolio charts', () => {
+      setMode('portfolio')
+      dashboard.openHoldings()
+    }],
+    ['Market overview', () => setMode('overview')],
+    ['Charts', resumeMarket]
+  ]
+  if (dashboard.statement?.holdings.some(hasUSChart)) {
+    options.push(['Portfolio movers', () => setMode('movers')])
+  }
+  if (favorites.items.length) {
+    options.push(['Favorites', () => menu.open('Favorites', favorites.items.map(item =>
+      [item.symbol + (item.provider === 'kraken' ? '/USD' : ''), () => openFavorite(item)]), openHomeMenu)])
+  }
+  if (dashboard.accounts.length > 1) {
+    for (const account of dashboard.accounts) {
+      options.push(['IBKR ' + account.label, () => {
+        setMode('portfolio')
+        dashboard.chooseAccount(account.key)
+      }])
+    }
+  }
+  if (dashboard.canRefresh) options.push(['Refresh portfolio', () => setMode('portfolio')])
+  if (sharedFrame) options.unshift(['TradingView tab', () => sharedFrame ? setMode('tab') : returnToView()])
+  menu.open('Sightline', options, confirmExit)
+}
+
 function openMenu() {
   const options: Choice[] = []
   if (mode === 'market') {
@@ -269,9 +306,10 @@ function openMenu() {
         else returnToView()
       }])
     }
-    options.push(['Portfolio overview', () => {
-      dashboard.reset()
+    options.push(['Home menu', openHomeMenu])
+    options.push(['Portfolio charts', () => {
       setMode('portfolio')
+      dashboard.openHoldings()
     }])
     options.push(['Market overview', () => setMode('overview')])
     const average = holdingBasis(selected?.holding, provider)
@@ -695,6 +733,7 @@ if (role === 'standalone') {
   } catch {}
 }
 setMode(role === 'standalone' ? 'market' : 'portfolio')
+if (role !== 'sender') openHomeMenu()
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && ['portfolio', 'market', 'overview'].includes(mode)) setMode(mode)
 })

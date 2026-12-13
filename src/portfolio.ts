@@ -49,20 +49,26 @@ function canChart(row: Holding) {
   return !!row.contractId || hasUSChart(row)
 }
 
-function frame(data: Portfolio, page: number, paired: boolean) {
+function statsPageCount(data: Portfolio) {
+  return Math.max(1, Math.ceil(metrics(data).length / 6))
+}
+
+function frame(data: Portfolio, page: number) {
   const ctx = canvas().getContext('2d')!
   ctx.fillStyle = 'black'
   ctx.fillRect(0, 0, 576, 288)
-  if (page) {
-    const start = Math.floor((page - 1) / 4) * 4
+  const statsPages = statsPageCount(data)
+  if (page >= statsPages) {
+    const holdingIndex = page - statsPages
+    const start = Math.floor(holdingIndex / 4) * 4
     ctx.font = 'bold 22px sans-serif'
     ctx.fillStyle = 'white'
-    ctx.fillText('Holdings', 9, 26)
+    ctx.fillText('Portfolio charts', 9, 26)
     ctx.textAlign = 'right'
     ctx.fillText('Value', 355, 26)
     ctx.fillText('Unrealized P&L', 566, 26)
     data.holdings.slice(start, start + 4).forEach((row, index) => {
-      const selected = page === start + index + 1
+      const selected = holdingIndex === start + index
       const y = 37 + index * 53
       if (selected) {
         ctx.fillStyle = 'white'
@@ -82,17 +88,19 @@ function frame(data: Portfolio, page: number, paired: boolean) {
     ctx.fillStyle = 'white'
     ctx.font = '20px sans-serif'
     ctx.textAlign = 'left'
-    ctx.fillText(page + ' / ' + data.holdings.length, 10, 277)
+    ctx.fillText((holdingIndex + 1) + ' / ' + data.holdings.length, 10, 277)
     ctx.textAlign = 'right'
-    const hint = canChart(data.holdings[page - 1]) ? 'Tap for chart' : 'No chart'
-    ctx.fillText(paired ? hint : hint + ' · Hold for overview', 566, 277)
+    const hint = canChart(data.holdings[holdingIndex]) ? 'Tap for chart' : 'No chart'
+    ctx.fillText(hint, 566, 277)
     return ctx.canvas
   }
-  const items = metrics(data).slice(0, 6)
+  const all = metrics(data)
+  const items = all.slice(page * 6, page * 6 + 6)
   ctx.fillStyle = 'white'
   ctx.font = 'bold 26px sans-serif'
   const account = data.accounts.find(a => a.key === data.selected)?.label ?? ''
-  ctx.fillText('Portfolio · ' + data.currency + '  ' + account, 10, 29, 375)
+  const heading = statsPages > 1 ? `Stats ${page + 1}/${statsPages} · ${data.currency}` : 'Portfolio · ' + data.currency + '  ' + account
+  ctx.fillText(heading, 10, 29, 375)
   ctx.textAlign = 'right'
   ctx.font = 'bold 21px sans-serif'
   ctx.fillText(data.holdings.length + (data.holdings.length === 1 ? ' holding' : ' holdings'), 566, 29, 165)
@@ -103,15 +111,14 @@ function frame(data: Portfolio, page: number, paired: boolean) {
     ctx.fillStyle = '#aaa'
     ctx.font = '19px sans-serif'
     ctx.fillText(item[0], x, y)
-    ctx.font = index === 0 ? 'bold 35px sans-serif' : 'bold 30px sans-serif'
+    ctx.font = page === 0 && index === 0 ? 'bold 35px sans-serif' : 'bold 30px sans-serif'
     ctx.fillStyle = 'white'
     ctx.fillText(format(item), x, y + 32, 267)
   })
   ctx.font = '18px sans-serif'
   ctx.fillText(data.period ?? 'Updated ' + new Date(data.asOf).toLocaleTimeString(), 10, 274, 315)
   ctx.textAlign = 'right'
-  const tap = paired ? 'Tap for menu' : 'Tap for charts'
-  ctx.fillText(data.holdings.length ? 'Swipe holdings · ' + tap : tap, 566, 274, 230)
+  ctx.fillText(data.holdings.length || statsPages > 1 ? 'Swipe · Tap for menu' : 'Tap for menu', 566, 274, 230)
   return ctx.canvas
 }
 
@@ -123,9 +130,20 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   const note = el('portfolioNote')
   const filter = el('filter') as HTMLInputElement
   const positions = el('positions')
+  const storageKey = 'sightline.portfolio.v1'
   const paired = document.body.dataset.role !== 'standalone'
   let current: Portfolio | undefined
   let statement: Portfolio | undefined
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
+    if (saved && Array.isArray(saved.holdings) && typeof saved.currency === 'string') statement = saved
+  } catch {}
+  function persist(data: Portfolio | undefined) {
+    try {
+      if (data) localStorage.setItem(storageKey, JSON.stringify(data))
+      else localStorage.removeItem(storageKey)
+    } catch {}
+  }
   let page = 0
   let timer: number
   let request: AbortController | undefined
@@ -148,16 +166,19 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   function draw() {
     if (!current || !active) return
     const status = current.period ? 'IBKR statement · ' + current.period : 'IBKR · ' + current.currency + ' · ' + account.selectedOptions[0].text
-    render(frame(current, page, paired), status)
+    render(frame(current, page), status)
   }
 
   function show(data: Portfolio) {
-    const previous = current?.holdings[page - 1]
+    const oldStats = current ? statsPageCount(current) : 1
+    const previous = current && page >= oldStats ? current.holdings[page - oldStats] : undefined
     current = data
+    const statsPages = statsPageCount(data)
     if (previous) {
-      page = 1 + data.holdings.findIndex(row => row.symbol === previous.symbol &&
+      const idx = data.holdings.findIndex(row => row.symbol === previous.symbol &&
         row.contractId === previous.contractId && row.currency === previous.currency)
-    } else page = Math.min(page, data.holdings.length)
+      page = idx >= 0 ? statsPages + idx : 0
+    } else page = Math.min(page, statsPages + data.holdings.length - 1)
     account.replaceChildren(...data.accounts.map(a => new Option(a.label, a.key)))
     account.value = data.selected
     account.disabled = data.accounts.length < 2
@@ -202,7 +223,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
       action.setAttribute('aria-label', action.textContent + ' for ' + row.symbol)
       action.disabled = !canChart(row)
       action.onclick = () => {
-        page = index + 1
+        page = statsPageCount(data) + index
         open({ holding: row, account: data.selected })
       }
       section.append(details, action)
@@ -238,8 +259,8 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     el('showMovers').hidden = !statement?.holdings.some(hasUSChart)
     if (statement) return show(statement)
     if (!paired) {
-      note.textContent = 'View your holdings and P&L from a statement.'
-      render(message('Import a statement on iPhone', 'Tap to return to charts'), 'Waiting for CSV')
+      note.textContent = 'Import an IBKR CSV statement on iPhone, or pair with desktop Gateway.'
+      render(message('No IBKR portfolio yet', 'Import CSV on iPhone · Tap for menu'), 'Waiting for CSV')
       return
     }
     if (!current) {
@@ -256,6 +277,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
       const data = await response.json()
       if (controller.signal.aborted) return
       if (!response.ok) throw Error(data.error)
+      persist(data)
       show(data)
     } catch (error) {
       if (controller.signal.aborted && controller.signal.reason !== 'timeout') return
@@ -284,6 +306,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
       const text = await input.text()
       if (!active) return
       statement = parseStatement(text)
+      persist(statement)
       csv.value = ''
       paste.open = false
       filter.value = ''
@@ -303,6 +326,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   }
   el('clearStatement').onclick = () => {
     statement = undefined
+    persist(undefined)
     csv.value = ''
     filter.value = ''
     page = 0
@@ -313,18 +337,30 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     stop,
     get statement() { return statement },
     get canRefresh() { return paired && !statement },
-    get overview() { return page === 0 || !current },
+    get overview() { return !current || page < statsPageCount(current) },
     get accounts() { return current?.accounts ?? [] },
     chooseAccount(key: string) {
       account.value = key
       account.dispatchEvent(new Event('change'))
     },
     reset() { page = 0; draw() },
+    openHoldings() {
+      if (!current?.holdings.length) {
+        page = 0
+        if (!current) render(message('No portfolio charts yet', 'Import IBKR CSV on iPhone · Tap for menu'), 'Waiting for CSV')
+        else draw()
+        return
+      }
+      page = statsPageCount(current)
+      draw()
+    },
     start() { active = true; void refresh() },
     gesture(action: 'tap' | number) {
-      if (!current || !current.holdings.length) return
-      const count = current.holdings.length + 1
-      const holding = current.holdings[page - 1]
+      if (!current) return
+      const statsPages = statsPageCount(current)
+      const count = statsPages + current.holdings.length
+      if (count <= 0) return
+      const holding = page >= statsPages ? current.holdings[page - statsPages] : undefined
       if (action === 'tap') {
         if (holding && canChart(holding)) open({ holding, account: current.selected })
         return

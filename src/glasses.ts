@@ -31,6 +31,13 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
   let rebuild = false
   let retry: number | undefined
   let lastBack = 0
+  const sent: (Uint8Array | undefined)[] = [undefined, undefined, undefined, undefined]
+
+  function sameBytes(a: Uint8Array | undefined, b: Uint8Array) {
+    if (!a || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+    return true
+  }
 
   // Drain a single latest-frame slot. Finish each set of tiles before starting the next.
   async function flush() {
@@ -45,6 +52,7 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
         created = true
       } else if (rebuild) {
         if (!await host.rebuildPageContainer(new RebuildPageContainer(layout))) throw Error('Rebuild failed')
+        sent.fill(undefined)
       }
       rebuild = false
       const tile = canvas(288, 144)
@@ -52,16 +60,20 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
       while (latest && connected && active && !rebuild) {
         const frame = latest
         latest = undefined
-        for (const part of tiles) {
-          if (!connected || !active || rebuild) break
+        for (let i = 0; i < tiles.length; i++) {
+          // Preempt remaining tiles if a newer frame arrived (e.g. rapid swiping).
+          if (!connected || !active || rebuild || latest) break
+          const part = tiles[i]
           context.drawImage(frame, part.xPosition!, part.yPosition!, 288, 144, 0, 0, 288, 144)
           const bytes = new Uint8Array(await (await png(tile)).arrayBuffer())
+          if (sameBytes(sent[i], bytes)) continue
           const result = await host.updateImageRawData(new ImageRawDataUpdate({
             containerID: part.containerID, containerName: part.containerName, imageData: bytes
           }))
           if (result !== ImageRawDataUpdateResult.success) throw Error(result)
+          sent[i] = bytes
         }
-        if (connected && active && !rebuild) status('G2 · sent', true)
+        if (connected && active && !rebuild && !latest) status('G2 · sent', true)
       }
     } catch {
       status('G2 · retrying', false)
@@ -103,8 +115,8 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
     host.onEvenHubEvent(event => {
       const input = event.sysEvent ?? event.textEvent
       if (!input) return
-      // The OS omits the default click enum on some system events.
-      switch (input.eventType ?? (event.sysEvent ? Event.CLICK_EVENT : undefined)) {
+      // Protobuf omits default enum ordinal 0 (CLICK_EVENT) on both sysEvent and textEvent.
+      switch (input.eventType ?? Event.CLICK_EVENT) {
         case Event.SCROLL_TOP_EVENT: gesture(-1); break
         case Event.SCROLL_BOTTOM_EVENT: gesture(1); break
         case Event.CLICK_EVENT: gesture('tap'); break
