@@ -1,0 +1,25 @@
+.favorites { margin-block: 14px }
+.favorites h2 { justify-content: space-between; flex-wrap: wrap }
+.favorites h2 button { border: 1px solid var(--border); overflow-wrap: anywhere }
+.favorites h2 [aria-pressed=true] { background: var(--surface) }
+.favorites ol { list-style: none; margin: 0; padding: 0 }
+.favorites li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 44px auto;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  padding-block: 4px;
+}
+.favorites li button { padding-inline: 4px }
+.favorites li button:first-child {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.favorites small { color: var(--muted); font-weight: 450; font-size: 12px }
+.favorites [aria-current=true] { background: var(--surface) }
+.favorites .favorite-up, .favorites .favorite-down { font-size: 20px }
+.favorites .favorite-remove { color: var(--negative) }
+.favorites p:not(:empty) { margin-top: 6px }
