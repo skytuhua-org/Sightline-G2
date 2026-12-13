@@ -1,4 +1,5 @@
 import type { UTCTimestamp } from 'lightweight-charts'
+import type { Holding } from './statement.ts'
 
 export const markets = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'ADA', 'LINK', 'LTC']
 export const intervals = [1, 5, 15, 60, 240, 1440]
@@ -10,10 +11,12 @@ export interface Candle {
   high: number
   low: number
   close: number
+  volume?: number
 }
 
 interface History {
   bars: Candle[]
+  position?: Pick<Holding, 'contractId' | 'currency' | 'average' | 'quantity'>
   delayed: boolean | null
   frozen: boolean
 }
@@ -26,6 +29,12 @@ interface StockBar {
   high: string
   low: string
   close: string
+  volume?: string | number
+}
+
+function readVolume(value: unknown) {
+  if (typeof value === 'string' && value.trim()) value = Number(value)
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
 export async function stockHistory(symbol: string, minutes: number, signal: AbortSignal) {
@@ -68,7 +77,7 @@ export async function stockHistory(symbol: string, minutes: number, signal: Abor
       throw Error('Invalid Fintable bar.')
     }
     previous = time
-    return { time, open, high, low, close }
+    return { time, open, high, low, close, volume: readVolume(row.volume) }
   })
   if (bars.length < 2) throw Error('No recent bars for this stock.')
   return { bars, source: 'Fintable · IEX history' }
@@ -86,12 +95,12 @@ export async function loadMarket(provider: Provider, symbol: string, minutes: nu
   })
   if (response.status === 503 || response.status === 403) throw Error((await response.json()).error)
   if (!response.ok) throw Error('Reconnect to the Sightline desktop app.')
-  const { bars, delayed, frozen }: History = await response.json()
+  const { bars, delayed, frozen, position }: History = await response.json()
   const flags = ['IBKR']
   if (frozen) flags.push('frozen')
   if (delayed) flags.push('delayed')
   if (delayed === null) flags.push('delay unknown')
-  return { bars, source: flags.join(' · ') }
+  return { bars, source: flags.join(' · '), position }
 }
 
 export function marketUrl(symbol: string, interval: number) {
@@ -111,7 +120,7 @@ export function candles(payload: { error: string[], result: Record<string, unkno
       throw Error('Invalid candle')
     }
     previous = time
-    return { time, open, high, low, close }
+    return { time, open, high, low, close, volume: readVolume(row[6]) }
   })
   const age = Date.now() / 1000 - previous
   if (age > interval * 60 + 90 || age < -90) throw Error('Stale candles')

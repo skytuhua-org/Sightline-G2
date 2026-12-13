@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import https from 'node:https'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
+import { hasUSChart } from '../src/statement.ts'
+import { holdingBasis } from '../src/basis.ts'
 
 const contract = { isUS: true, exchange: 'NASDAQ', conid: 265598 }
 const listings = { AAPL: [{ assetClass: 'STK', contracts: [
@@ -73,6 +75,22 @@ test('portfolio scopes P&L, masks IDs and uses exact stock contract for history'
   const chart = await ibkrHistory('AMD', 15, stock.conid)
   assert.equal(chart.bars.length, 2)
   assert.match(calls[5].path, /history\?conid=100&/)
+})
+
+test('an option premium never becomes a stock chart average', async t => {
+  const option = { ...stock, ticker: 'SPY', assetClass: 'OPT', listingExchange: 'AMEX',
+    currency: 'USD', avgPrice: undefined, multiplier: 100, avgCost: 5801.0401 }
+  const { ibkrPortfolio } = await provider(t, accountList, {}, {},
+    { upnl: { 'DU111111.Core': { dpl: 0 } } }, [option, { ...option, avgPrice: 58.010401 }])
+  const { holdings } = await ibkrPortfolio()
+  assert.equal(holdings[0].average, null)
+  assert.equal(holdings[1].average, 58.010401)
+  for (const holding of holdings) {
+    assert.equal(holding.contractId, null)
+    assert.equal(hasUSChart(holding), false)
+    assert.equal(holdingBasis(holding, 'stock'), undefined)
+    assert.equal(holdingBasis(holding, 'ibkr'), undefined)
+  }
 })
 
 test('missing optional account data stays unavailable and secondary accounts stay isolated', async t => {

@@ -4,6 +4,7 @@ import stocks from '../ibkr-symbols.json' with { type: 'json' }
 export type Amount = number | null
 export interface Holding {
   symbol: string
+  assetClass?: string
   name: string
   currency: string
   exchange?: string
@@ -41,6 +42,7 @@ export function chartSymbol(symbol: string) {
 }
 
 export function hasUSChart(row: Holding) {
+  if (row.assetClass !== undefined && row.assetClass !== 'STK') return false
   if (row.currency !== 'USD' || !/^[A-Z][A-Z0-9.-]{0,11}$/.test(chartSymbol(row.symbol))) return false
   return row.exchange ? usListings.has(row.exchange) : !!row.contractId && stocks.includes(row.symbol)
 }
@@ -115,6 +117,7 @@ export function parseStatement(text: string): Portfolio {
     if (!symbol || !currency || quantity === null) throw Error('Unsupported position format.')
     const holding = {
       symbol, name: symbol, currency, quantity,
+      assetClass: field('Asset Category') === 'Stocks' ? 'STK' : 'OTHER',
       contractId: null,
       price: amount(field('Close Price')), average: amount(field('Cost Price')),
       value: amount(field('Value')), unrealized: amount(field('Unrealized P/L')), realized: null

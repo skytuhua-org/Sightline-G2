@@ -3,7 +3,7 @@ import { hasUSChart, parseStatement, type Amount, type Holding, type Portfolio }
 
 type Metric = [string, Amount, boolean?]
 type Render = (frame: HTMLCanvasElement, status: string) => void
-export type Selection = { holding: Holding, account: string }
+export type Selection = { holding: Holding, account: string, fromMovers?: boolean }
 const el = (id: string) => document.getElementById(id)!
 
 function format([label, value, signed]: Metric) {
@@ -110,7 +110,7 @@ function frame(data: Portfolio, page: number, paired: boolean) {
   ctx.font = '18px sans-serif'
   ctx.fillText(data.period ?? 'Updated ' + new Date(data.asOf).toLocaleTimeString(), 10, 274, 315)
   ctx.textAlign = 'right'
-  const tap = paired ? 'Tap for menu' : 'Tap for markets'
+  const tap = paired ? 'Tap for menu' : 'Tap for charts'
   ctx.fillText(data.holdings.length ? 'Swipe holdings · ' + tap : tap, 566, 274, 230)
   return ctx.canvas
 }
@@ -235,10 +235,11 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     request?.abort()
     el('gateway').hidden = !!statement || !paired
     el('clearStatement').hidden = !statement
+    el('showMovers').hidden = !statement?.holdings.some(hasUSChart)
     if (statement) return show(statement)
     if (!paired) {
       note.textContent = 'View your holdings and P&L from a statement.'
-      render(message('Import a statement on iPhone', 'Tap to return to markets'), 'Waiting for CSV')
+      render(message('Import a statement on iPhone', 'Tap to return to charts'), 'Waiting for CSV')
       return
     }
     if (!current) {

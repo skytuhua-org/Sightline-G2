@@ -108,7 +108,24 @@ header { min-height: 62px; flex-wrap: wrap; padding-block: 8px }
 #voiceHint, #voiceStatus:not(:empty) { margin-top: 8px; font-size: 13px }
 #search:not(:focus-within):has(#speak[hidden]) #voiceHint { display: none }
 #search { margin-bottom: 12px }
-.title { min-height: 44px }
+.title { min-height: 44px; gap: 0 }
+.title h1 { margin-right: auto }
+.title button { min-width: 44px; color: var(--muted) }
+#favorite[aria-pressed=true] svg { fill: var(--accent); color: var(--accent) }
+#bell[aria-expanded=true] { background: var(--surface); color: var(--accent) }
+#alertPanel { padding-block: 12px }
+#notice:not(:empty) {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(90vw, 440px);
+  background: #142038;
+  color: white;
+  border-radius: 10px;
+  padding: 14px;
+  z-index: 12;
+}
 #open { gap: 4px; min-height: 44px; font-size: 14px; font-weight: 540 }
 #open svg { width: 16px }
 #display { background: white; font-variant-numeric: tabular-nums }
@@ -156,7 +173,10 @@ header { min-height: 62px; flex-wrap: wrap; padding-block: 8px }
 #error:not(:empty), #connection, #receiving { margin-top: 14px }
 #controls { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; margin-top: 18px }
 #providers { flex: 2 1 200px; gap: 2px; border: 1px solid var(--border); border-radius: 9px }
-#market { flex: 1 1 112px; min-width: 0 }
+#market { display: flex; flex: 2 1 285px; align-items: center; gap: 10px; flex-wrap: wrap }
+#market label { flex: 1; min-width: 0 }
+#market #basisToggle { flex-basis: 100%; font-size: 16px; color: inherit; padding: 8px 0 }
+#basis { width: 18px; height: 18px; accent-color: var(--accent); vertical-align: middle }
 #portfolio { width: 100%; min-width: 0; font-variant-numeric: tabular-nums }
 #overview { width: 100%; font-variant-numeric: tabular-nums }
 #indices { margin: 12px 0 24px }

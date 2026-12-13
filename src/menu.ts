@@ -6,6 +6,7 @@ export function glassMenu(show: (frame: HTMLCanvasElement) => void) {
   let choices: Choice[] = []
   let cursor = 0
   let title = ''
+  let goBack: () => void
 
   function draw() {
     const ctx = canvas().getContext('2d')!
@@ -34,17 +35,17 @@ export function glassMenu(show: (frame: HTMLCanvasElement) => void) {
 
   return {
     get active() { return choices.length > 0 },
-    open(heading: string, options: Choice[], selectedIndex = 0) {
+    open(heading: string, options: Choice[], back: () => void, selectedIndex = 0) {
       title = heading
-      choices = options
-      cursor = selectedIndex
+      choices = [...options, ['Back', back]]
+      goBack = back
+      cursor = Math.max(0, selectedIndex)
       draw()
     },
     close() { choices = [] },
     back() {
-      const back = choices[choices.length - 1][1]
       choices = []
-      back()
+      goBack()
     },
     navigate(action: number | 'tap') {
       if (action === 'tap') {

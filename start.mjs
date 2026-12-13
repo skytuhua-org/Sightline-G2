@@ -94,7 +94,8 @@ const server = createServer(async (req, res) => {
       if (!holding) throw Error('Position unavailable. Refresh your portfolio.')
       const history = await ibkrHistory(holding.symbol, Number(account[3]), holding.contractId)
       if (receiver && !sharePortfolio) return denied()
-      return send(200, JSON.stringify(history), 'application/json')
+      const { contractId, currency, average, quantity } = holding
+      return send(200, JSON.stringify({ ...history, position: { contractId, currency, average, quantity } }), 'application/json')
     } catch (error) {
       return send(503, JSON.stringify({ error: error.message }), 'application/json')
     }

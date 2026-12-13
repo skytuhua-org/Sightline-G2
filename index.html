@@ -59,13 +59,21 @@
         <p id="voiceStatus" role="status"></p>
       </div>
       <div class="title">
-        <h1 id="heading">Markets</h1>
+        <h1 id="heading">Charts</h1>
+        <button id="favorite" hidden aria-label="Add to favorites" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.1 6.5 7.1 1-5.1 5 1.2 7-6.3-3.3-6.3 3.3 1.2-7-5.1-5 7.1-1Z"/></svg>
+        </button>
+        <button id="bell" hidden aria-label="Price alerts" aria-controls="alertPanel" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0v4l2 4H4l2-4zm4 11q2 3 4 0M12 3V1"/></svg>
+        </button>
         <a id="open" target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/chart/">
           TradingView
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
         </a>
         <button id="previewToggle" hidden aria-controls="display" aria-expanded="false">G2 preview</button>
       </div>
+      <div id="alertPanel" hidden></div>
+      <div id="notice" role="status"></div>
       <div class="preview" id="display">
         <canvas id="glass" width="576" height="288" aria-label="Even G2 preview" aria-describedby="status"></canvas>
         <div id="native" hidden>
@@ -107,6 +115,7 @@
           </div>
           <p id="portfolioNote" role="status"></p>
           <div id="balances"></div>
+          <button id="showMovers" hidden>Movers since statement</button>
           <h2 id="positionsTitle" hidden>Positions</h2>
           <input type="search" id="filter" aria-label="Filter positions" placeholder="Filter positions…" autocomplete="off" hidden>
           <div id="positions"></div>
@@ -122,6 +131,10 @@
             <button id="importText">Load statement</button>
           </details>
         </div>
+        <div id="movers" hidden>
+          <button id="backPortfolio">Back to portfolio</button>
+          <div id="moverList"></div>
+        </div>
         <div id="providers" class="segmented" role="group" aria-label="Market data provider" hidden>
           <button value="stock" aria-pressed="true">US stocks</button>
           <button value="ibkr" aria-pressed="false">IBKR</button>
@@ -129,6 +142,8 @@
         </div>
         <div id="market">
           <label>Market<select id="symbol"></select></label>
+          <label>Indicator<select id="indicator"></select></label>
+          <label id="basisToggle" hidden><input id="basis" type="checkbox" checked> Cost basis</label>
         </div>
         <div id="image" hidden>
           <p>Save a chart with TradingView’s camera tool. Snapshots stay on this device.</p>
@@ -163,7 +178,7 @@
         <label id="wifi" hidden>Network address<select id="addresses"></select></label>
         <label class="permission"><input id="sharePortfolio" type="checkbox" disabled>Share portfolio</label>
         <p>Anyone with this QR link can read your IBKR balances and positions over local HTTP while enabled.</p>
-        <p id="pairNote">Choose <strong>TradingView tab</strong> to share a tab. Use Markets on the phone to change the chart on the glasses.</p>
+        <p id="pairNote">Choose <strong>TradingView tab</strong> to share a tab. Use Charts on the phone to change the chart on the glasses.</p>
       </div>
       <div id="gestures">
         <h2>

@@ -126,7 +126,9 @@ function parseHistory(payload, symbol, minutes) {
         low <= 0 || low > Math.min(open, close) || high < Math.max(open, close)) {
       throw Error(invalid)
     }
-    byTime.set(time, { time, open, high, low, close })
+    const bar = { time, open, high, low, close }
+    if (Number.isFinite(row.v) && row.v >= 0) bar.volume = row.v
+    byTime.set(time, bar)
   }
   const bars = [...byTime.values()].sort((a, b) => a.time - b.time).slice(-48)
   let delayed = null
@@ -213,12 +215,14 @@ function position(row, accountId) {
   const symbol = String(row.ticker || row.contractDesc || '').trim().slice(0, 48)
   if (!symbol || number(row.position) === null) throw Error(invalid)
   const stock = row.assetClass === 'STK' && Number.isSafeInteger(row.conid) && row.conid > 0
+  const unitStock = stock && [0, 1].includes(Number(row.multiplier ?? 1))
   return {
     symbol, name: String(row.contractDesc || symbol).slice(0, 64),
+    assetClass: row.assetClass ?? '',
     currency: row.currency, exchange: row.listingExchange,
     contractId: stock ? row.conid : null,
     quantity: row.position, price: number(row.mktPrice), value: number(row.mktValue),
-    average: number(row.avgPrice ?? row.avgCost),
+    average: number(row.avgPrice) ?? (unitStock ? number(row.avgCost) : null),
     unrealized: number(row.unrealizedPnl), realized: number(row.realizedPnl)
   }
 }

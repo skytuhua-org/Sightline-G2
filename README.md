@@ -12,6 +12,13 @@ See US stocks, crypto and your IBKR portfolio on Even G2. Sightline draws up to 
 
 **Overview** shows SPY, QQQ and up to two other eligible US stocks ranked by absolute position value in your imported statement. Each sparkline covers up to 20 trading days. Daily change compares the two latest daily closes. Swipe to select a row and tap for the chart. Double tap to return.
 
+**Favorites, movers, alerts, indicators and cost basis** work directly on iPhone and G2:
+- **Favorites** — Star a chart on iPhone or from the G2 chart menu, reorder them under **Overview**, and swipe through your saved list on G2.
+- **Portfolio movers** — Open **Movers since statement** from an imported portfolio or the G2 chart menu to rank eligible US stocks by unadjusted daily close change since the statement end date (ten holdings per batch, with a prompt to check more).
+- **Price alerts** — Tap the bell icon on any US stock or crypto chart to save up to five one-shot targets locally. Alerts check once per minute while Sightline is visible and display a notification on iPhone and G2.
+- **Chart indicators** — Choose **SMA 20**, **RSI 14**, or **Volume** (one at a time) from the phone picker or G2 chart menu.
+- **Cost basis line** — Holding charts display a dashed **Avg** line at your per-share average cost when the holding and chart currency match. Toggle it on the phone or in the G2 chart menu.
+
 US stock history comes from [Fintable](https://fintable.io/docs) and covers IEX trades. It may be cached or delayed. Sightline checks every minute at 1m, 5m, 15m, 1h and 1D. **Crypto** checks Kraken's public USD prices every 15 seconds and also supports 4h. **Snapshot** displays a static chart image saved with TradingView's camera button.
 
 Keep Even running. iOS can suspend updates when locked or backgrounded, especially on private builds. Sightline refreshes markets and portfolios on return and remembers the standalone chart settings when storage is available. [Even lifecycle](https://hub.evenrealities.com/docs/build/background-lifecycle)
@@ -27,7 +34,7 @@ Keep Even running. iOS can suspend updates when locked or backgrounded, especial
 4. Scan the pairing code with **Even Hub → Scan QR**. If you have several network adapters, choose the computer's Wi-Fi address below the code. Allow local network access and inbound TCP 8787 on the private network.
 5. For IBKR, follow the next section. To mirror TradingView, open your chart in a separate browser tab. On the Sightline desktop page select **TradingView → Share TradingView tab** and pick that chart tab. Keep Even Hub open on the phone. The glasses follow the shared chart, including drawings and indicators. For larger details, maximize the chart, hide side panels and increase browser zoom. Dark charts work best.
 6. Change **Glasses view** during sharing to magnify the center, right edge or lower right. Hide the watchlist first to keep the price scale on the right edge.
-7. On the phone switch between **TradingView** and **Markets** while sharing. On G2 tap in a market chart, choose **TradingView tab** and tap the mirrored chart to return. Use **Stop sharing** on the desktop to end the stream. Press Ctrl+C in the terminal to end pairing. After a restart, refresh the desktop page and scan the new QR code.
+7. On the phone switch between **TradingView** and **Charts** while sharing. On G2 tap in a market chart, choose **TradingView tab** and tap the mirrored chart to return. Use **Stop sharing** on the desktop to end the stream. Press Ctrl+C in the terminal to end pairing. After a restart, refresh the desktop page and scan the new QR code.
 
 Tab sharing samples the full selected tab roughly every two seconds. The source chart controls its market data and delays. Device transfer adds latency. The desktop process keeps the latest 576 × 288 image in memory for up to about ten seconds. The link in the QR code grants access over unencrypted local HTTP. Keep it private and use a trusted network. Your browser handles the TradingView sign-in.
 
@@ -37,7 +44,7 @@ Set up the desktop Client Portal Gateway and sign in on that computer. [Gateway 
 
 Check **Portfolio** on the desktop first. Enable **Share portfolio** only on trusted Wi-Fi. Anyone with the QR link can then read balances and positions across the available accounts over local HTTP. On the paired phone tap **Portfolio → Refresh**, choose a masked account and check the amounts against IBKR. The portfolio checks every 20 seconds and the server caches each snapshot for 15 seconds. Disable sharing to stop further portfolio requests from paired devices. Already displayed information can persist until refresh.
 
-Open a stock holding to chart its IBKR contract. You can switch to **US stocks** for supported USD listings. Under **Markets → IBKR**, the preset list includes AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, SPY, QQQ and IWM. Anyone with the pairing link can request these public-symbol charts while the Gateway is signed in. Stop the server to revoke the link.
+Open a stock holding to chart its IBKR contract. You can switch to **US stocks** for supported USD listings. Under **Charts → IBKR**, the preset list includes AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, SPY, QQQ and IWM. Anyone with the pairing link can request these public-symbol charts while the Gateway is signed in. Stop the server to revoke the link.
 
 Sightline checks IBKR prices every 15 seconds and flags delayed, frozen and unknown availability on the phone. Closed sessions can show older prices.
 
@@ -46,7 +53,7 @@ Sightline checks IBKR prices every 15 seconds and flags delayed, frozen and unkn
 Voice search changes the local market chart. Control the mirrored TradingView chart from its browser tab.
 
 - **iPhone dictation** — tap the search box, use the microphone on the iOS keyboard, say “Show Tesla” and tap **Search**. This works without a Deepgram key. You can also type in the same box.
-- **G2 push-to-talk** — set `DEEPGRAM_API_KEY` in the desktop process environment before starting Sightline, then scan its QR code. Allow G2 microphone access. Hold the temple, speak after the long press registers and release to search. Alternatively, tap **Speak** and **Done** in Markets. On desktop these buttons use the computer microphone. [Deepgram console](https://console.deepgram.com/)
+- **G2 push-to-talk** — set `DEEPGRAM_API_KEY` in the desktop process environment before starting Sightline, then scan its QR code. Allow G2 microphone access. Hold the temple, speak after the long press registers and release to search. Alternatively, tap **Speak** and **Done** in Charts. On desktop these buttons use the computer microphone. [Deepgram console](https://console.deepgram.com/)
 - Say “Apple”, “Nvidia” or “S P Y” for stock charts. “Bitcoin” and “Ethereum” use Kraken. Say “Portfolio” to return to the account overview.
 
 Push-to-talk sends up to six seconds of audio over local HTTP to the desktop, which forwards it over HTTPS to Deepgram Nova-3. Sightline keeps the API key on the desktop and processes audio in memory. Anyone with the pairing link can use the configured transcription service. Use trusted Wi-Fi and keep the code private.

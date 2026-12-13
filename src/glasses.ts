@@ -30,6 +30,7 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
   let created = false
   let rebuild = false
   let retry: number | undefined
+  let lastBack = 0
 
   // Drain a single latest-frame slot. Finish each set of tiles before starting the next.
   async function flush() {
@@ -109,7 +110,12 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
         case Event.CLICK_EVENT: gesture('tap'); break
         case Event.LONG_PRESS_EVENT: gesture('hold'); break
         case Event.LONG_PRESS_RELEASE_EVENT: gesture('release'); break
-        case Event.DOUBLE_CLICK_EVENT: gesture('back'); break
+        case Event.DOUBLE_CLICK_EVENT:
+          // Some hosts emit both sysEvent and textEvent for one double-tap.
+          if (Date.now() - lastBack < 300) break
+          lastBack = Date.now()
+          gesture('back')
+          break
         case Event.FOREGROUND_EXIT_EVENT:
         case Event.SYSTEM_EXIT_EVENT:
         case Event.ABNORMAL_EXIT_EVENT:
