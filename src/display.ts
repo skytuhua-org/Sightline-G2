@@ -1,4 +1,9 @@
-import { createChart, CandlestickSeries, LineSeries, ColorType, type Time } from 'lightweight-charts'
+import {
+  createChart, createTextWatermark, CandlestickSeries, HistogramSeries, LineSeries, LineStyle,
+  ColorType, type IChartApi, type PriceFormatBuiltIn, type Time
+} from 'lightweight-charts'
+import { addBasis } from './basis.ts'
+import { indicatorData, type Indicator } from './indicators.ts'
 import type { Candle } from './market.ts'
 
 export function canvas(width = 576, height = 288) {
@@ -46,7 +51,10 @@ export function quote(data: Candle[], currency = 'USD') {
   }
 }
 
-export function chartFrame(data: Candle[], market: string, period: string, style: string, count: number, currency = 'USD') {
+export function chartFrame(
+  data: Candle[], market: string, period: string, style: string, count: number, currency = 'USD',
+  indicator: Indicator = 'none', basis?: number
+) {
   const ctx = blank()
   const { price, percent } = quote(data, currency)
   ctx.font = 'bold 25px sans-serif'
@@ -62,7 +70,7 @@ export function chartFrame(data: Candle[], market: string, period: string, style
   container.style.cssText = 'position:fixed;left:-2000px;top:0;width:576px;height:252px'
   document.body.append(container)
   try {
-    const chart = plot(container, data.slice(-count), period, style, true)
+    const chart = plot(container, data, period, style, true, count, indicator, basis)
     try {
       ctx.drawImage(chart.takeScreenshot(), 0, 36, 576, 252)
     } finally {
@@ -74,8 +82,12 @@ export function chartFrame(data: Candle[], market: string, period: string, style
   return ctx.canvas
 }
 
-export function plot(container: HTMLElement, data: Candle[], period: string, style: string, glasses = false) {
-  const { precision } = quote(data)
+export function plot(
+  container: HTMLElement, history: Candle[], period: string, style: string, glasses = false,
+  count = history.length, indicator: Indicator = 'none', basis?: number
+) {
+  const { precision } = quote(history)
+  const data = history.slice(-count)
   const chart = createChart(container, {
     autoSize: !glasses,
     layout: {
@@ -102,18 +114,58 @@ export function plot(container: HTMLElement, data: Candle[], period: string, sty
     if (style === 'line') {
       const series = chart.addSeries(LineSeries, { ...common, color: up, lineWidth: glasses ? 3 : 2 })
       series.setData(data.map(bar => ({ time: bar.time, value: bar.close })))
+      if (basis !== undefined) addBasis(series, basis, glasses)
     } else {
       const series = chart.addSeries(CandlestickSeries, {
         ...common, upColor: glasses ? '#000' : up, downColor: down,
         borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down
       })
       series.setData(data)
+      if (basis !== undefined) addBasis(series, basis, glasses)
     }
+    if (indicator !== 'none') addIndicator(chart, history, count, indicator, priceFormat, glasses)
     chart.timeScale().fitContent()
     return chart
   } catch (error) {
     chart.remove()
     throw error
+  }
+}
+
+function addIndicator(
+  chart: IChartApi, history: Candle[], count: number, indicator: Indicator,
+  priceFormat: PriceFormatBuiltIn, glasses: boolean
+) {
+  const { label, points } = indicatorData(history, indicator, count, priceFormat.precision)
+  const color = glasses ? '#ccc' : '#7042bf'
+  chart.priceScale('right').applyOptions({ scaleMargins: { top: glasses ? .16 : .12, bottom: .06 } })
+  createTextWatermark(chart.panes()[0], {
+    horzAlign: 'left', vertAlign: 'top',
+    lines: [{ text: label, color, fontSize: glasses ? 20 : 14, fontStyle: 'bold' }]
+  })
+  if (!points.length) return
+
+  const options = { color, priceLineVisible: false, lastValueVisible: false }
+  if (indicator === 'sma') {
+    chart.addSeries(LineSeries, {
+      ...options, priceFormat, lineWidth: 2, lineStyle: LineStyle.Dashed
+    }).setData(points)
+  } else if (indicator === 'rsi') {
+    const series = chart.addSeries(LineSeries, {
+      ...options, lineWidth: 2, priceFormat: { type: 'price', precision: 0, minMove: 1 },
+      autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } })
+    }, 1)
+    series.setData(points)
+    for (const price of [30, 70]) {
+      series.createPriceLine({
+        price, color: glasses ? '#888' : '#9386ae', lineWidth: 1,
+        lineStyle: LineStyle.Dashed, axisLabelVisible: false
+      })
+    }
+  } else if (indicator === 'volume') {
+    chart.addSeries(HistogramSeries, {
+      ...options, priceFormat: { type: 'volume' }
+    }, 1).setData(points)
   }
 }
 

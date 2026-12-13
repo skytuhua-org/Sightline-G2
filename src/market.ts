@@ -10,6 +10,7 @@ export interface Candle {
   high: number
   low: number
   close: number
+  volume?: number
 }
 
 interface History {
@@ -26,6 +27,12 @@ interface StockBar {
   high: string
   low: string
   close: string
+  volume?: string | number
+}
+
+function readVolume(value: unknown) {
+  if (typeof value === 'string' && value.trim()) value = Number(value)
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
 export async function stockHistory(symbol: string, minutes: number, signal: AbortSignal) {
@@ -68,7 +75,7 @@ export async function stockHistory(symbol: string, minutes: number, signal: Abor
       throw Error('Invalid Fintable bar.')
     }
     previous = time
-    return { time, open, high, low, close }
+    return { time, open, high, low, close, volume: readVolume(row.volume) }
   })
   if (bars.length < 2) throw Error('No recent bars for this stock.')
   return { bars, source: 'Fintable · IEX history' }
@@ -111,7 +118,7 @@ export function candles(payload: { error: string[], result: Record<string, unkno
       throw Error('Invalid candle')
     }
     previous = time
-    return { time, open, high, low, close }
+    return { time, open, high, low, close, volume: readVolume(row[6]) }
   })
   const age = Date.now() / 1000 - previous
   if (age > interval * 60 + 90 || age < -90) throw Error('Stale candles')
