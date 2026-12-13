@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101214">
+  <meta name="referrer" content="no-referrer">
+  <title>Sightline · Even G2</title>
+</head>
+<body data-role="standalone">
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Sightline</div>
+    <span id="device" role="status">G2 preview</span>
+  </header>
+  <main>
+    <section>
+      <div class="title">
+        <h1>Chart display</h1>
+        <a id="open" target="_blank" rel="noopener noreferrer" href="https://www.tradingview.com/chart/">Open TradingView ↗</a>
+      </div>
+      <div class="preview">
+        <canvas id="glass" width="576" height="288" aria-label="Even G2 chart preview"></canvas>
+      </div>
+      <div class="caption"><span id="status" aria-live="polite"></span><span>576 × 288</span></div>
+      <div id="controls">
+        <div class="segmented" id="mode" aria-label="Source">
+          <button value="market" aria-pressed="true">Markets</button>
+          <button value="tab" hidden>TradingView tab</button>
+          <button value="image">Snapshot</button>
+        </div>
+        <div id="market">
+          <label>Market<select id="symbol"></select></label>
+          <div><span class="label">Interval</span><div id="interval" class="segmented"></div></div>
+          <div><span class="label">Style</span><div id="style" class="segmented">
+            <button value="candles">Candles</button><button value="line">Line</button>
+          </div></div>
+        </div>
+        <div id="image" hidden>
+          <p>Save a chart with TradingView’s camera tool, then choose it here. Snapshots stay on this device.</p>
+          <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
+          <button class="primary" id="pick">Choose snapshot</button>
+        </div>
+        <div id="tab" hidden>
+          <p>Open your chart in TradingView, then select that browser tab. Only the selected tab is sent over your local network.</p>
+          <button class="primary" id="share">Share TradingView tab</button>
+        </div>
+      </div>
+      <p id="receiving" hidden>Mirroring the desktop tab. Stop sharing on your computer to return to the phone controls.</p>
+      <p role="alert" id="error"></p>
+    </section>
+    <aside>
+      <div id="pairing" hidden>
+        <h2>Pair Even G2</h2>
+        <canvas id="qr" aria-label="Even Hub pairing code"></canvas>
+        <p>On the same trusted Wi-Fi, open <strong>Even Hub → Scan QR</strong> on your phone.</p>
+        <label id="wifi" hidden>Network address<select id="addresses"></select></label>
+        <p id="pairNote">Start sharing a tab to mirror it. Market and snapshot controls are local to each device.</p>
+      </div>
+      <div id="gestures">
+        <h2>Glasses controls</h2>
+        <dl>
+          <div><dt>Swipe</dt><dd>Change market</dd></div>
+          <div><dt>Tap</dt><dd>Next interval</dd></div>
+          <div><dt>Double tap</dt><dd>Exit menu</dd></div>
+        </dl>
+      </div>
+    </aside>
+  </main>
+  <footer><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™</a> · Copyright (с) 2025 TradingView, Inc.</footer>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
