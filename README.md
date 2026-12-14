@@ -2,12 +2,20 @@
 
 See US stocks, crypto and your IBKR portfolio on Even G2. Sightline draws up to 48 bars on the 576 × 288 display using TradingView Lightweight Charts. No TradingView subscription is required.
 
+## G2 menus
+
+| Home | Zoom |
+| --- | --- |
+| ![Portfolio value and P&L beside the native menu](docs/g2-home.png) | ![Zoom set to 24 bars with the cursor on 12 bars](docs/g2-zoom.png) |
+
+Even Hub simulator captures with sample data. Swipe to move the outline and tap to choose. The left side shows the current setting until you confirm a new one. Double tap to go back one level. From Home, double tap or choose **Exit…** to open the exit prompt.
+
 ## Use just your iPhone and G2
 
 1. Pair G2 in Even Realities 2.2.10 or later. Upload **Sightline.ehpk** in the [Even Hub portal](https://hub.evenrealities.com/login). If the portal assigns a different package ID, update app.json and rebuild using the Develop instructions below.
 2. For a private build use **Even Hub → Me → Apps → Private builds → Install** and launch from the phone. For the glasses menu, promote the build from Private to Beta in Builds. Add your Even account under Testing group, accept the email invite, check that your status is Active, then install under Beta tester. [Beta instructions](https://hub.evenrealities.com/docs/test/beta-testing)
-3. Under **Charts → US stocks**, enter a ticker like NVDA and tap the search icon. On G2, swipe to change symbols and tap for the chart menu. Swipe through the options and tap to select. The default view shows 24 bars. Tap **Zoom to 12 bars** for wider candles, or cycle through 48 and 24. Double tap to go back. Double tapping the home chart exits the glasses view. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.
-4. In IBKR Mobile, save an English single-account Activity Statement as CSV with NAV, Open Positions, Financial Instrument Information and the Realized & Unrealized Performance Summary. In Sightline choose **Portfolio → Import IBKR statement** or **Paste statement text**. The portfolio reflects the statement period. Import a newer statement to update it. The parsed snapshot stays in memory on this device until cleared or the page closes. [IBKR Mobile statements](https://www.ibkrguides.com/iphone/statements.htm)
+3. Under **Charts → US stocks**, enter a ticker like NVDA and tap the search icon. On G2, swipe to change symbols and tap for the chart menu. Swipe through the options and tap to select. Choose **Zoom** for 6, 12, 24 (default), 36 or 48 bars. Fewer bars give you wider candles. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.
+4. In IBKR Mobile, save an English single-account Activity Statement as CSV with NAV, Open Positions, Financial Instrument Information and the Realized & Unrealized Performance Summary. In Sightline choose **Portfolio → Import IBKR statement** or **Paste statement text**. The portfolio reflects the statement period. Import a newer statement to update it. When local storage is available, Sightline keeps the parsed snapshot on this device until you clear it. [IBKR Mobile statements](https://www.ibkrguides.com/iphone/statements.htm)
 5. Swipe from the G2 overview to browse four holdings per page. Tap a highlighted holding to open its chart, then swipe to return. On your phone, tap a position to expand its details or tap **Chart** beside it. The public feed needs a recognizable US listing in USD. Opening a chart sends that ticker to the price provider.
 
 **Overview** shows SPY, QQQ and up to two other eligible US stocks ranked by absolute position value in your imported statement. Each sparkline covers up to 20 trading days. Daily change compares the two latest daily closes. Swipe to select a row and tap for the chart. Double tap to return.
@@ -63,6 +71,12 @@ Push-to-talk sends up to six seconds of audio over local HTTP to the desktop, wh
 ## Develop
 
 Use Node 24. Run `npm ci`, `npm run package`, then `npm test`. The package script type-checks, builds the phone and desktop assets into dist, and packs the Even Hub app. Run `npm start` for the pairing server. For the standalone phone app run `npm run dev` and point the Even Hub simulator at the Vite address.
+
+### Checking the glasses display
+
+Native lists handle focus and scrolling on the G2. Each new menu uses a single 252 × 108 grayscale heading alongside native text. If the host rejects the mixed layout or the image update, menus fall back to native text and lists for the session. Loading messages, errors and price alerts use text only. Full charts and mirrored frames still use four image containers and skip identical tiles.
+
+For a device check, navigate **Home → Charts**, tap the chart, then choose **Zoom**. Swipe past the active value and back, select **12 bars**, then reopen Zoom to check the applied value. Double tap back through the menus. Check that a portfolio refresh preserves focus when the list stays the same, and that reconnecting restores the display. The simulator can verify layout and bridge call counts, but Bluetooth latency requires a paired G2.
 
 TradingView Lightweight Charts™  
 Copyright (с) 2025 TradingView, Inc. https://www.tradingview.com/

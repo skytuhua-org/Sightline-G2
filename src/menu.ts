@@ -1,75 +1,96 @@
-import { canvas } from './display.ts'
+import type { Portfolio } from './statement.ts'
 
-export type Choice = [label: string, run: () => void]
+export type Choice = [label: string, run: (() => void) | null]
+export type MenuRow = [label: string, value: string]
+export interface Panel {
+  label: string
+  title: string
+  rows: MenuRow[]
+  scale?: { index: number, count: number }
+}
+export interface MenuPage {
+  panel: Panel
+  items: string[]
+}
 
-export function glassMenu(
-  show: (frame: HTMLCanvasElement) => void,
-  showNative?: (title: string, items: string[], subtitle?: string) => void
-) {
+function money(value: number, signed = false, compact = true) {
+  // Reserve room for a sign and a currency prefix in the 148px value column.
+  if (compact && Math.abs(value) >= 1e7) return value.toLocaleString('en-US', {
+    notation: 'compact', maximumSignificantDigits: 4, signDisplay: signed ? 'exceptZero' : 'auto'
+  })
+  return value.toLocaleString('en-US', {
+    maximumFractionDigits: Math.abs(value) >= 1000 ? 0 : 2,
+    signDisplay: signed ? 'exceptZero' : 'auto'
+  })
+}
+
+export function portfolioPanel(data?: Portfolio): Panel {
+  if (!data) return {
+    label: 'Sightline', title: 'Portfolio',
+    rows: [['No account loaded', ''], ['Import an IBKR CSV', ''], ['on your phone', '']]
+  }
+  const prefix = data.currency === 'USD' ? '$' : data.currency + ' '
+  const rows: MenuRow[] = []
+  if (data.daily != null) rows.push(['Day P&L', money(data.daily, true)])
+  if (data.unrealized != null) rows.push(['Unrealized', money(data.unrealized, true)])
+  if (data.daily == null && data.realized != null) rows.push(['Realized', money(data.realized, true)])
+  if (data.cash != null) rows.push(['Cash', prefix + money(data.cash)])
+  if (rows.length < 3) rows.push(['Holdings', String(data.holdings.length)])
+  return {
+    label: 'Portfolio',
+    title: data.net == null ? data.currency : prefix + money(data.net, false, false),
+    rows
+  }
+}
+
+export function glassMenu(show: (page: MenuPage) => void) {
   let choices: Choice[] = []
-  let cursor = 0
-  let title = ''
-  let subtitle: string | undefined
+  let panel: Panel
   let goBack: () => void
 
   function draw() {
-    if (showNative) {
-      showNative(title, choices.map(([label]) => label), subtitle)
-      return
+    show({ panel, items: choices.map(([label]) => label) })
+  }
+
+  function select(index: number) {
+    const choice = choices[index]
+    if (!choice?.[1]) return
+    choices = []
+    choice[1]()
+  }
+
+  function open(heading: Panel, options: Choice[], back: () => void, backLabel = 'Back', offset = 0) {
+    // Keep both navigation actions reachable under Even's 20-item limit.
+    const more = options.length - offset > 19
+    const end = more ? offset + 18 : options.length
+    panel = heading
+    if (more || offset) {
+      const range = (offset + 1) + '–' + end + ' / ' + options.length
+      panel = { ...heading, rows: [['Showing', range], ...heading.rows.slice(1)] }
     }
-    const ctx = canvas().getContext('2d')!
-    ctx.fillStyle = 'black'
-    ctx.fillRect(0, 0, 576, 288)
-    ctx.fillStyle = 'white'
-    ctx.font = 'bold 23px sans-serif'
-    ctx.fillText(title, 10, 26, 460)
-    ctx.textAlign = 'right'
-    ctx.fillText((cursor + 1) + ' / ' + choices.length, 566, 26)
-    ctx.textAlign = 'left'
-    const first = Math.max(0, Math.min(cursor - 2, choices.length - 5))
-    choices.slice(first, first + 5).forEach(([label], index) => {
-      const active = cursor === first + index
-      const top = 39 + index * 49
-      if (active) {
-        ctx.fillStyle = 'white'
-        ctx.fillRect(2, top, 572, 46)
-      }
-      ctx.fillStyle = active ? 'black' : 'white'
-      ctx.font = 'bold 27px sans-serif'
-      ctx.fillText(label, 15, top + 33, 544)
-    })
-    show(ctx.canvas)
+    goBack = offset ? () => open(heading, options, back, backLabel, offset - 18) : back
+    choices = options.slice(offset, end)
+    if (more) choices.push(['More…', () => open(heading, options, back, backLabel, end)])
+    if (backLabel || offset) choices.push([offset ? 'Previous' : backLabel, goBack])
+    draw()
   }
 
   return {
     get active() { return choices.length > 0 },
-    open(heading: string, options: Choice[], back: () => void, selectedIndex = 0, detail?: string) {
-      title = heading
-      subtitle = detail
-      choices = [...options, ['Back', back]]
-      goBack = back
-      cursor = Math.max(0, selectedIndex)
-      draw()
-    },
+    hasBackAction(back: () => void) { return choices.length > 0 && goBack === back },
+    open, select,
     close() { choices = [] },
     back() {
       choices = []
       goBack()
     },
-    select(index: number) {
-      const choice = choices[index]
-      if (!choice) return
-      choices = []
-      choice[1]()
-    },
+    // Normally the G2 scrolls locally, then reports the selected list index.
+    // Hosts sending only system gestures focus the first row after a rebuild.
     navigate(action: number | 'tap') {
-      if (action === 'tap') {
-        const run = choices[cursor][1]
-        choices = []
-        run()
-        return
-      }
-      cursor = (cursor + action + choices.length) % choices.length
+      if (!choices.length) return
+      if (action === 'tap') return select(0)
+      if (action === 1) choices.push(choices.shift()!)
+      else choices.unshift(choices.pop()!)
       draw()
     }
   }

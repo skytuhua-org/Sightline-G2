@@ -28,6 +28,12 @@ function blank() {
   return context
 }
 
+// Keep the canvas for the phone preview and the original text for G2.
+const messages = new WeakMap<HTMLCanvasElement, { title: string, detail: string }>()
+export function messageText(frame: HTMLCanvasElement) {
+  return messages.get(frame)
+}
+
 export function message(title: string, detail: string) {
   const ctx = blank()
   ctx.textAlign = 'center'
@@ -36,6 +42,7 @@ export function message(title: string, detail: string) {
   ctx.font = '22px sans-serif'
   ctx.fillStyle = '#bbb'
   ctx.fillText(detail, 288, 165, 538)
+  messages.set(ctx.canvas, { title, detail })
   return ctx.canvas
 }
 
