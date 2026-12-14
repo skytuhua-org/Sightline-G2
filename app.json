@@ -2,7 +2,7 @@
   "package_id": "com.skytuhua.sightline",
   "edition": "202601",
   "name": "Sightline",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "min_app_version": "2.2.10",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
@@ -13,9 +13,11 @@
     },
     {
       "name": "network",
-      "desc": "Sync an IBKR Flex portfolio snapshot, fetch stock bars from Fintable, crypto from Kraken and open charts on TradingView.",
+      "desc": "Sync an IBKR Flex portfolio snapshot, fetch optional US quotes from Finnhub, stock bars from Fintable, crypto from Kraken and open charts on TradingView.",
       "whitelist": [
         "https://fintable.io",
+        "https://finnhub.io",
+        "wss://ws.finnhub.io",
         "https://ndcdyn.interactivebrokers.com",
         "https://api.kraken.com",
         "https://www.tradingview.com"

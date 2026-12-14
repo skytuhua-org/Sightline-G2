@@ -4,6 +4,8 @@ import stocks from '../ibkr-symbols.json' with { type: 'json' }
 export type Amount = number | null
 export interface Holding {
   symbol: string
+  daily?: Amount
+  quoteTime?: number
   assetClass?: string
   name: string
   currency: string
@@ -18,6 +20,7 @@ export interface Holding {
   realizedCurrency?: string
 }
 export interface Portfolio {
+  coverage?: { count: number, oldest: number, complete: boolean }
   accounts: { key: string, label: string }[]
   selected: string
   currency: string

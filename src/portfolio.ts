@@ -1,7 +1,8 @@
 import type { MenuPage } from './menu.ts'
 import { parseFlex, syncFlex } from './flex.ts'
 import { canvas, message } from './display.ts'
-import { hasUSChart, parseStatement, type Amount, type Holding, type Portfolio } from './statement.ts'
+import { enabled, estimate, setKey, stopQuotes, watch } from './live.ts'
+import { chartSymbol, hasUSChart, parseStatement, type Amount, type Holding, type Portfolio } from './statement.ts'
 
 type Metric = [string, Amount, boolean?]
 type Render = (frame: HTMLCanvasElement, status: string, stats?: MenuPage) => void
@@ -24,6 +25,9 @@ function metrics(data: Portfolio): Metric[] {
     ['Cash', data.cash], ['Buying power', data.buyingPower], ['Available', data.available],
     ['Excess liquidity', data.excess], ['Maint. margin', data.margin]
   ]
+  if (data.coverage) {
+    for (const item of items) item[0] = (['Net liquidation', 'Daily P&L', 'Unrealized P&L'].includes(item[0]) ? 'Est. ' : 'Report ') + item[0]
+  }
   return items.filter(item => !data.period || item[1] !== null)
 }
 
@@ -31,6 +35,7 @@ function position(row: Holding): Metric[] {
   return [
     ['Quantity', row.quantity], ['Price', row.price], ['Average', row.average],
     ['Value', row.value], ['Unrealized', row.unrealized, true],
+    ...(row.daily != null ? [['Est. day P&L', row.daily, true] as Metric] : []),
     [row.realizedCurrency ? 'Realized (' + row.realizedCurrency + ')' : 'Realized', row.realized, true]
   ]
 }
@@ -156,6 +161,40 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   const sync = el('syncFlex') as HTMLButtonElement
   const progress = el('flexStatus')
   flex.hidden = paired
+  el('prices').hidden = paired
+  const priceKey = el('priceKey') as HTMLInputElement
+  const priceStatus = el('priceStatus')
+  function configure(value: string) {
+    setKey(value)
+    priceKey.value = ''
+    el('stopPrices').hidden = !enabled()
+    el('connectPrices').textContent = enabled() ? 'Replace key' : 'Start quotes'
+    priceStatus.hidden = !enabled()
+    priceStatus.textContent = enabled() ? 'Open a US stock or load a statement.' : ''
+  }
+  el('connectPrices').onclick = () => {
+    if (!priceKey.value.trim()) return priceKey.focus()
+    configure(priceKey.value)
+    if (statement) track(statement)
+  }
+  el('stopPrices').onclick = () => {
+    configure('')
+    if (statement) show(statement)
+  }
+  window.addEventListener('pagehide', () => configure(''))
+  function track(data: Portfolio) {
+    if (!enabled()) return show(data)
+    const symbols = data.holdings.filter(hasUSChart).map(row => chartSymbol(row.symbol))
+    watch(symbols, (prices, status) => {
+      const view = estimate(data, prices)
+      const { count, complete, oldest } = view.coverage!
+      priceStatus.textContent = status + ' · ' + count + '/' + data.holdings.length + ' recent' +
+        (count ? ' · Oldest ' + new Date(oldest).toLocaleTimeString() : '') +
+        (!complete ? ' · Totals need fresh quotes for all positions and a USD account.' : '') +
+        (new Set(symbols).size > 50 ? ' First 50 eligible symbols only.' : '')
+      show(view)
+    })
+  }
   function cancelSync() {
     if (paired) return
     request?.abort()
@@ -207,8 +246,8 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     const stats: MenuPage = {
       items: [],
       panel: {
-        label: 'Portfolio ' + (Math.min(page, pages - 1) + 1) + '/' + pages,
-        title: current.currency + '    ' + current.holdings.length + ' positions',
+        label: (current.coverage ? 'Est. ' : 'Portfolio ') + (Math.min(page, pages - 1) + 1) + '/' + pages,
+        title: current.currency + '    ' + (current.coverage ? current.coverage.count + '/' + current.holdings.length + ' priced' : current.holdings.length + ' positions'),
         rows: metrics(current).slice(page * 6, page * 6 + 6).map(item => [item[0], format(item)]),
         footer: (current.period ?? 'Updated ' + new Date(current.asOf).toLocaleTimeString()) + '   ·   Tap for menu'
       }
@@ -260,6 +299,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
       value.append(total, change)
       summary.append(name, value)
       const info = document.createElement('p')
+      if (data.coverage) subtitle.textContent += row.quoteTime ? ' · ' + new Date(row.quoteTime).toLocaleTimeString() : ' · Report'
       info.textContent = [row.name, row.exchange, row.currency].filter(Boolean).join(' · ')
       const stats = document.createElement('div')
       stats.className = 'stats'
@@ -291,6 +331,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   }
 
   function stop() {
+    stopQuotes()
     active = false
     cancelSync()
     clearTimeout(timer)
@@ -305,9 +346,9 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     el('gateway').hidden = !!statement || !paired
     el('clearStatement').hidden = !statement
     el('showMovers').hidden = !statement?.holdings.some(hasUSChart)
-    if (statement) return show(statement)
+    if (statement) return track(statement)
     if (!paired) {
-      note.textContent = 'Sync a snapshot from IBKR Flex or import a statement. Live data requires desktop pairing.'
+      note.textContent = 'Sync a snapshot from IBKR Flex or import a statement. Use Finnhub for estimated US stock values.'
       render(message('No IBKR portfolio yet', 'Sync on iPhone · Tap for menu'), 'Waiting for portfolio')
       return
     }
@@ -380,6 +421,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   }
   el('clearStatement').onclick = () => {
     cancelSync()
+    configure('')
     statement = undefined
     persist(undefined)
     csv.value = ''

@@ -37,6 +37,15 @@ export function portfolioPanel(data?: Portfolio): Panel {
   if (data.daily == null && data.realized != null) rows.push(['Realized', money(data.realized, true)])
   if (data.cash != null) rows.push(['Cash', prefix + money(data.cash)])
   if (rows.length < 3) rows.push(['Holdings', String(data.holdings.length)])
+  if (data.coverage) {
+    const { count, complete } = data.coverage
+    return {
+      label: 'Est. · ' + count + '/' + data.holdings.length + ' priced',
+      title: data.net === null ? 'NAV unavailable' : prefix + money(data.net, false, false),
+      rows: complete ? rows.map(([k, v]) => [k === 'Cash' || k === 'Realized' ? 'Rpt ' + k : k, v]) :
+        [['Partial coverage', ''], ['Check phone', ''], [data.period ?? '', '']]
+    }
+  }
   return {
     label: data.period && /^\d{4}-\d{2}-\d{2}$/.test(data.period) ? 'As of ' + data.period : 'Portfolio',
     title: data.net == null ? data.currency : prefix + money(data.net, false, false),

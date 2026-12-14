@@ -1,4 +1,5 @@
 import './style.css'
+import { enabled, fresh, stopQuotes, watch, type Price } from './live.ts'
 import './favorites.css'
 import './alerts.css'
 import { mountAlerts, type PriceAlert } from './alerts.ts'
@@ -330,10 +331,11 @@ function openPortfolioChartsMenu(back: () => void = openHomeMenu) {
     if (!holding.contractId && !hasUSChart(holding)) return [holding.symbol + ' (no chart)', null]
     const pnl = holding.unrealized?.toLocaleString('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 2 }) ?? '—'
     const value = holding.value?.toLocaleString('en-US', { maximumFractionDigits: 2 }) ?? '—'
-    return [holding.symbol + '    ' + holding.currency + ' ' + value + '    ' + pnl, () => openHolding({ holding, account: data.selected })]
+    const tag = data.coverage ? (holding.quoteTime ? ' ~$' + holding.price?.toFixed(2) : ' Rpt') : ''
+    return [holding.symbol + tag + '    ' + holding.currency + ' ' + value + '    ' + pnl, () => openHolding({ holding, account: data.selected })]
   })
   menu.open({
-    label: 'Holdings', title: 'Value    /    Unrealized P&L', rows: [], wide: true
+    label: 'Holdings', title: data.coverage ? 'At open · Value / P&L' : 'Value    /    Unrealized P&L', rows: [], wide: true
   }, options, back)
 }
 
@@ -347,6 +349,11 @@ function openFavorites(back: () => void) {
 }
 
 function openHomeMenu() {
+  if (enabled() && mode !== 'portfolio') {
+    setMode('portfolio')
+    menu.close()
+    dashboard.reset()
+  }
   const options: Choice[] = [
     ['Portfolio stats', () => {
       dashboard.reset()
@@ -512,6 +519,8 @@ function showBar(bar: Candle) {
 }
 
 function cancelMarket() {
+  stopQuotes()
+  element('liveQuote').hidden = true
   clearTimeout(refresh)
   request?.abort()
 }
@@ -566,6 +575,46 @@ function selectMarket() {
   }, 120)
   const controller = new AbortController()
   request = controller
+  let history: GlassView | undefined
+  let latest: Price | undefined
+  const banner = element('liveQuote')
+  function displayQuote() {
+    if (graphical || !stock || !enabled()) return
+    if (!fresh(latest)) {
+      if (history && lastFrame !== history) {
+        lastFrame = history
+        if (!menu.active) showOnGlasses(history)
+      }
+      return
+    }
+    const price = latest.last
+    const previous = latest.previous
+    const change = previous ? ((price / previous - 1) * 100).toFixed(2) + '%' : '—'
+    const stamp = new Date(latest.time).toISOString().slice(11, 19)
+    const text = '$' + price.toFixed(price < 1 ? 5 : 2)
+    banner.textContent = 'Finnhub · ' + text + ' · ' + change + ' today · ' + stamp + ' UTC'
+    const fallback = history && 'panel' in history ? history.panel.rows : []
+    const pnl = (base: number) => (holding!.quantity * (price - base)).toLocaleString('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 2 })
+    const rows: Panel['rows'] = [['Previous close', previous?.toFixed(2) ?? '—'], ['Day change', change]]
+    if (holding) {
+      rows.push(['Est. day P&L', previous ? pnl(previous) : '—'], ['Est. unrealized', holding.average != null ? pnl(holding.average) : '—'],
+        ['Shares', String(holding.quantity)], ['Est. value', (holding.quantity * price).toFixed(2)])
+    } else if (fallback.length) {
+      rows.push(...fallback.slice(0, 4).map(([name, value]): [string, string] => [label + ' bar · ' + name, value]))
+    }
+    lastFrame = { items: [], panel: { label: ticker + ' · Finnhub', title: text + '    ' + stamp + ' UTC', rows,
+      footer: holding ? 'Est. from report quantities · Tap for menu' : 'Tap for chart menu' } }
+    if (!menu.active) showOnGlasses(lastFrame)
+  }
+  if (stock && enabled()) {
+    banner.hidden = false
+    watch([market], (prices, status) => {
+      latest = prices.get(market)
+      banner.textContent = !fresh(latest) ? status + ' · No recent quote. Chart uses historical bars.' :
+        'Finnhub · $' + latest.last + ' · ' + new Date(latest.time).toLocaleTimeString()
+      displayQuote()
+    })
+  }
   async function load() {
     const timeout = window.setTimeout(() => controller.abort('timeout'), holdingPath ? 28000 : 15000)
     try {
@@ -585,7 +634,7 @@ function selectMarket() {
       saveChart()
       error.textContent = ''
       const last = bars[bars.length - 1]
-      const status = ibkr ? source.split(' · ').slice(1).join(' · ') : ''
+      const status = ibkr ? source.split(' · ').slice(1).join(' · ') : stock ? 'Fintable · Historical bars · May be delayed' : ''
       redraw = () => {
         const basis = basisToggle.checked ? average : undefined
         if (graphical) {
@@ -595,7 +644,7 @@ function selectMarket() {
           const study = indicatorData(bars, indicator, visibleBars, precision).label
           const range = bars.slice(-visibleBars)
           const time = new Date(last.time * 1000).toISOString().slice(5, 16).replace('T', ' ')
-          render(undefined, status, true, { items: [], panel: {
+          history = { items: [], panel: {
             label: ticker + '  ' + label, title: price + '    ' + percent,
             rows: [
               ['Open', last.open.toFixed(precision)], ['Close', last.close.toFixed(precision)],
@@ -603,8 +652,10 @@ function selectMarket() {
               study ? ['Indicator', study] : [range.length + ' bars · High', Math.max(...range.map(bar => bar.high)).toFixed(precision)],
               basis !== undefined ? ['Average', basis.toFixed(precision)] : [range.length + ' bars · Low', Math.min(...range.map(bar => bar.low)).toFixed(precision)]
             ],
-            footer: time + ' UTC    ·    Tap for chart menu'
-          } })
+            footer: time + (stock ? ' UTC · Historical bar · Tap for menu' : ' UTC    ·    Tap for chart menu')
+          } }
+          render(undefined, status, true, history)
+          displayQuote()
         }
         showPhoneChart(bars, basis)
         showBar(last)
@@ -615,7 +666,9 @@ function selectMarket() {
       redraw = undefined
       error.textContent = failure instanceof Error && !controller.signal.aborted
         ? failure.message : 'Check your connection and try again.'
-      render(message(title, 'Data unavailable · tap for options'), sourceName + ' unavailable')
+      history = message(title, 'Data unavailable · tap for options')
+      render(history, sourceName + ' unavailable')
+      displayQuote()
     } finally {
       clearTimeout(loadingTimer)
       clearTimeout(timeout)

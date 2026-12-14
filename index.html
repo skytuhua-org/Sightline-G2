@@ -74,6 +74,7 @@
       </div>
       <div id="alertPanel" hidden></div>
       <div id="notice" role="status"></div>
+      <p id="liveQuote" hidden></p>
       <div class="preview" id="display">
         <canvas id="glass" width="576" height="288" aria-label="Even G2 preview" aria-describedby="status"></canvas>
         <div id="native" hidden>
@@ -124,6 +125,15 @@
             <button class="primary" id="syncFlex" type="button">Fetch snapshot</button>
             <p id="flexStatus" role="status"></p>
           </details>
+          <details id="prices" hidden>
+            <summary>Live US prices · Finnhub</summary>
+            <p>Get a free key at finnhub.io and use it for this session. Up to 50 US stocks. Only stock symbols and the key go to Finnhub. Enter your key here, never your IBKR token.</p>
+            <p>Estimates assume unchanged positions since your statement. Quotes older than two minutes are excluded. Cash and realized P&amp;L stay at statement values.</p>
+            <label>Finnhub API key<input id="priceKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+            <button class="primary" id="connectPrices" type="button">Start quotes</button>
+            <button id="stopPrices" hidden type="button">Stop and forget key</button>
+          </details>
+          <p id="priceStatus" role="status" hidden></p>
           <div id="balances"></div>
           <button id="showMovers" hidden>Movers since statement</button>
           <h2 id="positionsTitle" hidden>Positions</h2>
