@@ -89,7 +89,7 @@ export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElemen
       if (quote) {
         const gain = quote.change.startsWith('+')
         const loss = quote.change.startsWith('-')
-        sparkline(line.getContext('2d')!, quote.prices, 5, 5, loss ? '#b92a40' : '#2257d5')
+        sparkline(line.getContext('2d')!, quote.prices, 5, 5, loss ? '#d12f44' : '#0d8a5a')
         value.textContent = quote.close
         const change = document.createElement('span')
         change.className = gain ? 'gain' : loss ? 'loss' : ''

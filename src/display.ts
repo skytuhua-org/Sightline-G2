@@ -92,9 +92,9 @@ export function plot(
     autoSize: !glasses,
     layout: {
       background: { type: ColorType.Solid, color: glasses ? '#000' : '#ffffff' },
-      textColor: glasses ? '#ddd' : '#52617a', fontSize: glasses ? 19 : 12, attributionLogo: false
+      textColor: glasses ? '#ddd' : '#64748b', fontSize: glasses ? 19 : 12, attributionLogo: false
     },
-    grid: { vertLines: { visible: false }, horzLines: { color: glasses ? '#363636' : '#e6ebf2' } },
+    grid: { vertLines: { visible: false }, horzLines: { color: glasses ? '#363636' : '#eff1f5' } },
     timeScale: {
       visible: !glasses, borderVisible: false, timeVisible: period !== '1D', secondsVisible: false,
       lockVisibleTimeRangeOnResize: true,
@@ -108,8 +108,8 @@ export function plot(
   })
   try {
     const priceFormat = { type: 'price' as const, precision, minMove: 10 ** -precision }
-    const up = glasses ? '#fff' : '#2257d5'
-    const down = glasses ? '#fff' : '#ce4654'
+    const up = glasses ? '#fff' : '#0d8a5a'
+    const down = glasses ? '#fff' : '#d12f44'
     const common = { priceFormat, priceLineVisible: true, priceLineColor: '#8491a6', lastValueVisible: false }
     if (style === 'line') {
       const series = chart.addSeries(LineSeries, { ...common, color: up, lineWidth: glasses ? 3 : 2 })
