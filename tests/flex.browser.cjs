@@ -14,6 +14,17 @@ async function test() {
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
     page.setDefaultTimeout(12000)
+    await page.addInitScript(() => {
+      window.flutter_inappwebview = {
+        async callHandler(_, request) {
+          const { method, data } = JSON.parse(request)
+          if (method === 'createStartUpPageContainer' || method === 'rebuildPageContainer') {
+            window.g2Title = data.textObject[0].content
+          }
+          return method === 'createStartUpPageContainer' ? 0 : true
+        }
+      }
+    })
     const requests = []
     const responses = [
       '<Response><ErrorCode>1020</ErrorCode></Response>',
@@ -25,7 +36,7 @@ async function test() {
       const body = responses.shift()
       return body ? route.fulfill({ body, contentType: 'text/plain', headers: { 'Access-Control-Allow-Origin': '*' } }) : route.abort()
     })
-    await page.goto('http://127.0.0.1:5201')
+    await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
     async function sync() {
       await page.click('#flex summary')
       await page.fill('#flexQuery', '12345')
@@ -34,6 +45,12 @@ async function test() {
       assert.equal(await page.inputValue('#flexToken'), '')
     }
     await sync()
+    // Returning to an empty portfolio during the first sync must not cancel it.
+    await page.waitForFunction(() => window.g2Title && window.EvenAppBridge)
+    await page.evaluate(() => window.EvenAppBridge.handleEvenHubEventChanged({
+      type: 'listEvent', jsonData: { eventType: 3, currentSelectItemIndex: 0 }
+    }))
+    await page.waitForFunction(() => window.g2Title.includes('No IBKR portfolio'))
     await page.waitForSelector('#positions .position')
     assert.match(await page.textContent('#portfolioNote'), /2026-12-11/)
     assert.match(await page.textContent('#balances'), /12,345/)

@@ -315,13 +315,6 @@ header { min-height: 56px; flex-wrap: wrap; padding-block: 10px 8px }
   font-weight: 520;
 }
 #controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 12px }
-#providers {
-  flex: 2 1 200px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 4px;
-}
 #market {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -578,7 +571,6 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 3p
   #mode button { font-size: 10.5px }
   #interval button { padding-inline: 2px; font-size: 12.5px }
   #style button { width: 34px }
-  #providers { flex-basis: 100% }
   #quote { column-gap: 8px }
 }
 

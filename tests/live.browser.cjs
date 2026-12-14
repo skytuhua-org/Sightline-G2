@@ -29,7 +29,7 @@ async function test() {
       count++
       return route.fulfill({ status: limited ? 429 : 200, json: { c: last, pc: 236, t: Math.floor(Date.now()/1000) } })
     })
-    await page.goto('http://127.0.0.1:5201')
+    await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
     await page.click('#prices summary')
     async function start() {
       await page.fill('#priceKey', 'test-only')

@@ -6,18 +6,17 @@ import { addBasis, holdingBasis } from '../src/basis.ts'
 const holding = { symbol: 'AMD', exchange: 'NASDAQ', currency: 'USD', average: 102, quantity: 3 }
 
 test('basis follows the selected stock listing and its quote currency', () => {
-  assert.equal(holdingBasis(holding, 'stock'), 102)
-  assert.equal(holdingBasis(holding, 'stock', 'EUR'), undefined)
-  assert.equal(holdingBasis(holding, 'kraken'), undefined)
+  assert.equal(holdingBasis(holding), 102)
+  assert.equal(holdingBasis(holding, 'EUR'), undefined)
   const foreign = { ...holding, exchange: 'TSE', currency: 'CAD', contractId: 42, quantity: -2 }
-  assert.equal(holdingBasis(foreign, 'stock'), undefined)
+  assert.equal(holdingBasis(foreign), undefined)
 })
 
 test('missing or closed holdings and invalid prices produce no line', () => {
-  assert.equal(holdingBasis(undefined, 'stock'), undefined)
-  assert.equal(holdingBasis({ ...holding, quantity: 0 }, 'stock'), undefined)
+  assert.equal(holdingBasis(undefined), undefined)
+  assert.equal(holdingBasis({ ...holding, quantity: 0 }), undefined)
   for (const average of [null, undefined, 0, -1, NaN, Infinity, '102']) {
-    assert.equal(holdingBasis({ ...holding, average }, 'stock'), undefined)
+    assert.equal(holdingBasis({ ...holding, average }), undefined)
     addBasis({}, average, false)
   }
 })

@@ -1,5 +1,4 @@
 import { LineStyle, type AutoscaleInfo, type ISeriesApi } from 'lightweight-charts'
-import type { Provider } from './market.ts'
 import { hasUSChart, type Holding } from './statement.ts'
 
 type PriceSeries = ISeriesApi<'Line'> | ISeriesApi<'Candlestick'>
@@ -8,8 +7,8 @@ function validPrice(value: number | null): value is number {
   return value !== null && Number.isFinite(value) && value > 0
 }
 
-export function holdingBasis(holding: Holding | undefined, provider: Provider, currency?: string) {
-  if (!holding?.currency || provider === 'kraken' || !validPrice(holding.average)) return
+export function holdingBasis(holding: Holding | undefined, currency?: string) {
+  if (!holding?.currency || !validPrice(holding.average)) return
   if (!Number.isFinite(holding.quantity) || holding.quantity === 0) return
   if (currency !== undefined && currency !== holding.currency) return
 

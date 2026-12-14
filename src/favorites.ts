@@ -1,9 +1,7 @@
-import type { Provider } from './market.ts'
-import { markets } from './market.ts'
 import stocks from '../ibkr-symbols.json' with { type: 'json' }
 
 export interface Favorite {
-  readonly provider: Provider
+  readonly provider: 'stock'
   readonly symbol: string
 }
 
@@ -16,7 +14,6 @@ function normalize(value: unknown): Favorite | undefined {
   const provider = value.provider
   const symbol = value.symbol.trim().toUpperCase()
   if (provider === 'stock' && /^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol)) return { provider, symbol }
-  if (provider === 'kraken' && markets.includes(symbol)) return { provider, symbol }
   // Migrate saved US tickers from earlier paired versions.
   if (provider === 'ibkr' && stocks.includes(symbol)) return { provider: 'stock', symbol }
 }
@@ -111,9 +108,9 @@ export function createFavorites(storage?: StorageAccess) {
       if (current) toggle(current)
     }
     const list = document.createElement('ol')
-    list.setAttribute('aria-label', 'Favorite markets')
+    list.setAttribute('aria-label', 'Favorite stocks')
     const hint = document.createElement('p')
-    hint.textContent = 'Star a market to find it here and swipe to it on G2.'
+    hint.textContent = 'Star a stock to find it here and swipe to it on G2.'
     const status = document.createElement('p')
     status.setAttribute('role', 'status')
     root.replaceChildren(title, list, hint, status)
@@ -140,13 +137,9 @@ export function createFavorites(storage?: StorageAccess) {
     }
 
     function row(item: Favorite, index: number) {
-      const source = { stock: 'US stock', kraken: 'Crypto' }[item.provider]
-      const label = item.symbol + ' ' + source
+      const label = item.symbol
       const entry = document.createElement('li')
       const open = button(item.symbol, 'Open ' + label, () => onSelect(item))
-      const detail = document.createElement('small')
-      detail.textContent = source
-      open.append(detail)
       const up = button('↑', 'Move ' + label + ' up', () => {
         move(item, -1)
         focusRow(index - 1, '.favorite-up')

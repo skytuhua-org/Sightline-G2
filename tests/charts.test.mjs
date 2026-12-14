@@ -1,14 +1,27 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { candles, marketUrl } from '../src/market.ts'
+import { readFileSync } from 'node:fs'
+import { intervals, labels, stockHistory } from '../src/market.ts'
 
-test('Kraken pair mapping, ordering and stale data detection', () => {
-  assert.match(marketUrl('BTC', 15), /pair=XBTUSD&interval=15$/)
-  const now = Math.floor(Date.now() / 1000)
-  const row = time => [time, '99', '105', '93', '100']
-  const parse = (...rows) => candles({ error: [], result: { XXBTZUSD: rows, last: now } }, 1)
-  assert.equal(parse(row(now - 60), row(now))[1].close, 100)
-  assert.throws(() => parse(row(now), row(now - 60)), /Invalid candle/)
-  assert.throws(() => parse(row(now - 500), row(now - 440)), /Stale candles/)
-  assert.throws(() => parse(row(now - 60), [now, 1, 2, 0, 100]), /Invalid candle/)
+test('every selectable stock interval maps to Fintable and unsupported periods never fetch', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async url => {
+    const { hostname, searchParams } = new URL(url)
+    assert.equal(hostname, 'fintable.io')
+    const bars = [1, 2].map(i => ({
+      timestamp: new Date(1700000000000 + i * 60000).toISOString(), open: 99, high: 105, low: 93, close: 100
+    }))
+    return Response.json({ data: { symbol: 'MSFT', currency: 'USD', timeframe: searchParams.get('timeframe'), bars } })
+  })
+  assert.deepEqual(labels, ['1m', '5m', '15m', '1h', '1D'])
+  for (const minutes of intervals) await stockHistory('MSFT', minutes)
+  await assert.rejects(stockHistory('MSFT', 240), /Unsupported/)
+  assert.equal(fetch.mock.callCount(), 5)
+})
+
+test('network permissions only include the remaining stock, portfolio and chart services', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../app.json', import.meta.url)))
+  assert.deepEqual(manifest.permissions.find(p => p.name === 'network').whitelist, [
+    'https://fintable.io', 'https://finnhub.io', 'wss://ws.finnhub.io',
+    'https://ndcdyn.interactivebrokers.com', 'https://www.tradingview.com'
+  ])
 })

@@ -12,19 +12,16 @@ async function check() {
     const now = Math.floor(Date.now() / 1000)
     await page.route('**/*', route => {
       const url = new URL(route.request().url())
-      if (url.hostname === '127.0.0.1' && (url.pathname === '/' || url.pathname.startsWith('/assets/'))) return route.continue()
+      if (url.hostname === '127.0.0.1') return route.continue()
       if (url.hostname === 'fintable.io') return route.fulfill({ json: { data: {
         currency: 'USD', symbol: url.pathname.split('/')[4], timeframe: url.searchParams.get('timeframe'),
         bars: Array.from({ length: 48 }, (_, i) => ({ timestamp: new Date((now - (47-i)*900)*1000).toISOString(),
           open: '140', close: '141', high: '142', low: '139' }))
       } } })
-      if (url.hostname === 'api.kraken.com') return route.fulfill({ json: { error: [], result: {
-        XBTUSD: [[now-900, 99, 105, 93, 100], [now, 100, 105, 93, 101]]
-      } } })
       errors.push(url.pathname)
       return route.abort()
     })
-    await page.goto('http://127.0.0.1:5201')
+    await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
     assert.deepEqual(await page.locator('#mode button').evaluateAll(nodes => nodes.map(n => n.value)),
       ['portfolio', 'market', 'overview', 'image'])
     assert.equal(await page.locator('#gateway,#pairing,#tab,#share,#speak,[value="ibkr"]').count(), 0)
@@ -35,8 +32,12 @@ async function check() {
     await page.press('#query', 'Enter')
     await page.waitForFunction(() => document.querySelector('#fullSymbol').textContent === 'AAPL')
     await fits()
-    await page.click('[value="kraken"]')
-    await page.waitForFunction(() => document.querySelector('#fullSymbol').textContent === 'BTC/USD')
+    assert.equal(await page.locator('#providers').count(), 0)
+    assert.deepEqual(await page.locator('#interval button').allTextContents(), ['1m', '5m', '15m', '1h', '1D'])
+    await page.fill('#query', 'Bitcoin')
+    await page.press('#query', 'Enter')
+    await page.waitForSelector('#searchStatus:not(:empty)')
+    assert.equal(await page.textContent('#fullSymbol'), 'AAPL')
     await page.click('[value="overview"]')
     await page.waitForSelector('#indices button')
     await fits()
@@ -47,7 +48,7 @@ async function check() {
     await page.click('[value="portfolio"]')
     await page.waitForSelector('#flex summary')
     assert.deepEqual(errors, [])
-    console.log('Phone startup, search, crypto, overview, snapshot, navigation and network checks passed.')
+    console.log('Phone startup, stock-only search, overview, snapshot, navigation and network checks passed.')
   } finally { await browser.close() }
 }
 check().catch(e => { console.error(e); process.exitCode = 1 })

@@ -23,7 +23,6 @@
   text-align: left;
   font-weight: 630;
 }
-.favorites small { color: var(--muted); font-weight: 460; font-size: 12px }
 .favorites [aria-current=true] { background: var(--surface); border-radius: 8px }
 .favorites .favorite-up, .favorites .favorite-down { font-size: 17px; color: var(--muted) }
 .favorites .favorite-remove { color: var(--negative); font-size: 13px }

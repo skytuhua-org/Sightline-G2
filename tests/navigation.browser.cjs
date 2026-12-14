@@ -10,6 +10,16 @@ async function check() {
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
     await page.addInitScript(() => {
+      // Old saved selections must not turn into stock requests for unrelated tickers.
+      if (!sessionStorage.getItem('seeded')) {
+        const legacy = { provider: 'kraken', symbol: 'BTC' }
+        localStorage.setItem('sightline.favorites', JSON.stringify([legacy]))
+        localStorage.setItem('sightline.alerts.v1', JSON.stringify([{
+          ...legacy, created: Date.now() - 60000, target: 1, direction: 'above'
+        }]))
+        localStorage.setItem('lastChart', JSON.stringify({ ...legacy, market: 'BTC', interval: 4 }))
+        sessionStorage.setItem('seeded', 'true')
+      }
       window.encodes = 0
       window.tiles = 0
       window.exits = []
@@ -34,7 +44,10 @@ async function check() {
     })
     await page.route(/^https:/, route => {
       const url = new URL(route.request().url())
-      if (url.hostname !== 'fintable.io') return route.abort()
+      if (url.hostname !== 'fintable.io' || url.pathname.includes('/BTC/')) {
+        errors.push('Unexpected request ' + url.hostname + url.pathname)
+        return route.abort()
+      }
       const bars = Array.from({ length: 48 }, (_, i) => ({
         timestamp: new Date(Date.now() - (47 - i) * 900000).toISOString(),
         open: 140, close: 141, high: 142, low: 139
@@ -56,13 +69,20 @@ async function check() {
       await page.waitForTimeout(320) // G2 can emit the same double tap through two channels.
       await send((await items()).length ? 'listEvent' : 'textEvent', 3)
     }
-    await page.goto('http://127.0.0.1:5201')
+    await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
     await page.waitForFunction(() => window.items?.length)
-    assert.deepEqual(await items(), ['Overview', 'Quotes & charts'])
+    assert.deepEqual(await items(), ['Overview', 'Quotes & charts', 'Exit…'])
+    await back()
+    assert.match(await page.evaluate(() => window.title), /No IBKR portfolio/)
+    await back()
+    assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
+    await choose('Cancel')
+    assert.match(await page.evaluate(() => window.title), /No IBKR portfolio/)
+    await send('textEvent', 0)
     await choose('Quotes')
     await page.waitForFunction(() => window.title.includes('AAPL'))
     await send('textEvent', 0)
-    assert.deepEqual(await items(), ['Show chart', 'Interval', 'Add favorite', 'Switch to crypto'])
+    assert.deepEqual(await items(), ['Show chart', 'Interval', 'Add favorite'])
     await choose('Add favorite')
     await back()
     await choose('Favorites')
@@ -81,6 +101,7 @@ async function check() {
     await page.waitForFunction(() => window.title.includes('SPY'))
     await send('textEvent', 0)
     await choose('Interval')
+    assert.deepEqual(await items(), ['1 minute', '5 minutes', '15 minutes', '1 hour', '1 day'])
     await back()
     await back()
     assert.deepEqual(await page.evaluate(() => [window.encodes, window.tiles]), [0, 0])
@@ -99,12 +120,65 @@ async function check() {
     await back()
     await choose('Favorites')
     await send('listEvent', 9)
-    assert.deepEqual(await items(), ['Favorites', 'Overview', 'Quotes & charts'])
-    assert.deepEqual(await page.evaluate(() => window.exits), [])
+    assert.deepEqual(await items(), ['Favorites', 'Overview', 'Quotes & charts', 'Exit…'])
+    await choose('Exit')
+    assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
+    await choose('Cancel')
+    await choose('Exit')
     await back()
+    assert.deepEqual(await page.evaluate(() => window.exits), [])
+
+    await page.evaluate(() => {
+      const holdings = ['MSFT', 'AMD'].map(symbol => ({
+        symbol, exchange: 'NASDAQ', assetClass: 'STK', currency: 'USD', price: 120, quantity: 5,
+        value: 600, average: 100, unrealized: 100, realized: null
+      }))
+      localStorage.setItem('sightline.portfolio.v1', JSON.stringify({
+        holdings, period: '2026-12-11', currency: 'USD', net: 1500, cash: 300, daily: null,
+        unrealized: 200, realized: null, buyingPower: null, available: null, excess: null, margin: null
+      }))
+      localStorage.setItem('lastChart', JSON.stringify({ provider: 'stock', market: 'NVDA', interval: 5 }))
+    })
+    await page.reload()
+    await page.waitForFunction(() => window.items?.length)
+    const home = ['Holdings', 'Movers', 'Favorites', 'Overview', 'Quotes & charts', 'Exit…']
+    assert.deepEqual(await items(), home)
+    await back()
+    assert.match(await page.evaluate(() => window.title), /^PORTFOLIO/)
+    await send('textEvent', 0)
+    assert.deepEqual(await items(), home)
+    await choose('Holdings')
+    await choose('MSFT')
+    await page.waitForFunction(() => window.title.includes('MSFT'))
+    await send('textEvent', 0)
+    await choose('Add favorite')
+    await send('textEvent', 0)
+    await choose('Remove favorite')
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('sightline.favorites'))),
+      [{ provider: 'stock', symbol: 'AAPL' }])
+    await send('textEvent', 2)
+    await page.waitForFunction(() => window.title.includes('AMD'))
+    await back()
+    assert.match((await items())[0], /^MSFT/)
+    await back()
+    assert.deepEqual(await items(), home)
+    await choose('Quotes')
+    await page.waitForFunction(() => window.title.includes('NVDA') && window.title.includes('1D'))
+    await send('textEvent', 9)
+    await back()
+    assert.match(await page.evaluate(() => window.title), /^PORTFOLIO/)
+    await back()
+    assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
+    await back()
+    assert.match(await page.evaluate(() => window.title), /^PORTFOLIO/)
+    await send('textEvent', 0)
+    await choose('Exit')
+    assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
+    assert.deepEqual(await page.evaluate(() => [window.encodes, window.tiles, window.exits]), [0, 0, []])
+    await choose('Confirm exit')
     assert.deepEqual(await page.evaluate(() => window.exits), [0])
     assert.deepEqual(errors, [])
-    console.log('G2 navigation, native quotes, chart tiles, list returns and direct exit passed.')
+    console.log('G2 list returns, legacy data, stock-only charts, native navigation and confirmed exit passed.')
   } finally { await browser.close() }
 }
 check().catch(error => { console.error(error); process.exitCode = 1 })

@@ -107,7 +107,7 @@ export function plot(
       lockVisibleTimeRangeOnResize: true,
       tickMarkFormatter: (time: Time) => {
         const iso = new Date(Number(time) * 1000).toISOString()
-        return period === '1D' || period === '4h' ? iso.slice(5, 10) : iso.slice(11, 16)
+        return period === '1D' ? iso.slice(5, 10) : iso.slice(11, 16)
       }
     },
     rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: .06, bottom: .06 } },

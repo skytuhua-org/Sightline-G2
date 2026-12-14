@@ -1,8 +1,7 @@
 import type { UTCTimestamp } from 'lightweight-charts'
 
-export const markets = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'ADA', 'LINK', 'LTC']
-export const intervals = [1, 5, 15, 60, 240, 1440]
-export const labels = ['1m', '5m', '15m', '1h', '4h', '1D']
+export const intervals = [1, 5, 15, 60, 1440]
+export const labels = ['1m', '5m', '15m', '1h', '1D']
 
 export interface Candle {
   time: UTCTimestamp
@@ -12,8 +11,6 @@ export interface Candle {
   close: number
   volume?: number
 }
-
-export type Provider = 'stock' | 'kraken'
 
 interface StockBar {
   timestamp: string
@@ -73,36 +70,4 @@ export async function stockHistory(symbol: string, minutes: number, signal: Abor
   })
   if (bars.length < 2) throw Error('No recent bars for this stock.')
   return { bars, source: 'Fintable · IEX history' }
-}
-
-export async function loadMarket(provider: Provider, symbol: string, minutes: number, signal: AbortSignal) {
-  if (provider === 'stock') return stockHistory(symbol, minutes, signal)
-  if (provider !== 'kraken') throw Error('Unsupported provider')
-  const response = await fetch(marketUrl(symbol, minutes), { signal, cache: 'no-store' })
-  if (!response.ok) throw Error('Kraken unavailable')
-  return { bars: candles(await response.json(), minutes), source: 'Kraken' }
-}
-
-export function marketUrl(symbol: string, interval: number) {
-  const pair = symbol === 'BTC' ? 'XBT' : symbol
-  return 'https://api.kraken.com/0/public/OHLC?pair=' + pair + 'USD&interval=' + interval
-}
-
-export function candles(payload: { error: string[], result: Record<string, unknown> }, interval: number) {
-  if (payload.error.length) throw Error('Market unavailable')
-  const rows = Object.values(payload.result).find(Array.isArray)
-  if (!rows || rows.length < 2) throw Error('No candles')
-  let previous = 0
-  const data: Candle[] = rows.slice(-48).map(row => {
-    const [time, open, high, low, close] = row.slice(0, 5).map(Number)
-    if (![time, open, high, low, close].every(Number.isFinite) || time <= previous ||
-        low <= 0 || low > Math.min(open, close) || high < Math.max(open, close)) {
-      throw Error('Invalid candle')
-    }
-    previous = time
-    return { time, open, high, low, close, volume: readVolume(row[6]) }
-  })
-  const age = Date.now() / 1000 - previous
-  if (age > interval * 60 + 90 || age < -90) throw Error('Stale candles')
-  return data
 }

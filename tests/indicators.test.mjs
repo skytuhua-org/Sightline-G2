@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { indicatorData } from '../src/indicators.ts'
-import { candles, stockHistory } from '../src/market.ts'
+import { stockHistory } from '../src/market.ts'
 
 const rising = Array.from({ length: 48 }, (_, i) => ({ time: i + 1, close: i + 1 }))
 
@@ -26,10 +26,8 @@ test('RSI seeds 14 changes and keeps Wilder smoothing across zoom levels', () =>
   assert.equal(indicatorData(falling, 'rsi', 12, 2).points.at(-1).value, 0)
 })
 
-test('Kraken volume uses the trade volume field and preserves zero and gaps', () => {
-  const now = Math.floor(Date.now() / 1000)
-  const rows = ['1.25', '0', null].map((volume, i) => [now - 120 + i * 60, 2, 3, 1, 2, 2, volume, 10])
-  const bars = candles({ error: [], result: { XXBTZUSD: rows } }, 1)
+test('volume preserves zero and gaps', () => {
+  const bars = [1.25, 0, undefined].map((volume, time) => ({ time, volume }))
   const { points, label } = indicatorData(bars, 'volume', 12, 2)
   assert.deepEqual(points.map(point => point.value), [1.25, 0])
   assert.match(label, /Unavailable/)

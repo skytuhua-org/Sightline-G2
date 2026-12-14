@@ -5,16 +5,15 @@ import { mountAlerts } from '../src/alerts.ts'
 
 const created = Date.now() - 600_000
 const stock = { provider: 'stock', symbol: 'NVDA', direction: 'above', target: 100, created }
-const crypto = { provider: 'kraken', symbol: 'BTC', direction: 'below', target: 101, created }
+const apple = { provider: 'stock', symbol: 'AAPL', direction: 'below', target: 101, created }
 
 function quote(url, age = 10) {
   const time = Math.floor(Date.now() / 1000) - age
   const rows = [time - 60, time].map(t => [t, 99, 101, 98, 100])
-  if (url.includes('kraken')) return Response.json({ error: [], result: { XXBTZUSD: rows } })
   const bars = rows.map(([t, open, high, low, close]) => ({
     timestamp: new Date(t * 1000).toISOString(), open, high, low, close
   }))
-  return Response.json({ data: { symbol: 'NVDA', timeframe: '1min', currency: 'USD', bars } })
+  return Response.json({ data: { symbol: new URL(url).pathname.split('/')[4], timeframe: '1min', currency: 'USD', bars } })
 }
 
 function setup(t, initial, fetchPrice) {
@@ -45,13 +44,13 @@ function setup(t, initial, fetchPrice) {
 
 test('one request per symbol, inclusive targets fire once and persist before resume', async t => {
   const { alerts, fetch, saved, visibility } = setup(t, [
-    stock, stock, { ...stock, target: 102 }, crypto, { ...stock, provider: 'ibkr' }, null
+    stock, stock, { ...stock, target: 102 }, apple, { ...apple, provider: 'kraken', symbol: 'BTC' }, { ...stock, provider: 'ibkr' }, null
   ], async url => quote(url))
   await setImmediate()
   assert.equal(fetch.mock.callCount(), 2)
   assert.deepEqual(alerts.sort((a, b) => a.target - b.target), [
     { provider: 'stock', symbol: 'NVDA', direction: 'above', target: 100, price: 101 },
-    { provider: 'kraken', symbol: 'BTC', direction: 'below', target: 101, price: 98 }
+    { provider: 'stock', symbol: 'AAPL', direction: 'below', target: 101, price: 98 }
   ])
   assert.deepEqual(saved(), [{ ...stock, target: 102 }])
   visibility(true)
@@ -87,9 +86,9 @@ test('validates the current chart, decimal input and limit, ignores a removed pe
     nodes.input.value = value
     nodes.form.onsubmit(new Event('submit'))
   }
-  panel.setSymbol('ibkr', 'NVDA')
+  panel.setSymbol('INVALID/')
   add('100')
-  panel.setSymbol('stock', 'NVDA')
+  panel.setSymbol('NVDA')
   nodes.select.value = 'below'
   for (const value of ['-1', '0', 'abc', '100,50', '100.5']) add(value)
   assert.equal(saved().length, 1)

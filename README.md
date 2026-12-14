@@ -1,6 +1,6 @@
 # Sightline for Even G2
 
-Sightline runs on your phone in Even Hub and displays US stocks, crypto and IBKR portfolio estimates on Even G2. Sightline draws up to 48 bars on the 576 × 288 display using TradingView Lightweight Charts. No TradingView subscription is required.
+Sightline runs on your phone in Even Hub and displays US stocks and IBKR portfolio estimates on Even G2. Sightline draws up to 48 bars on the 576 × 288 display using TradingView Lightweight Charts. No TradingView subscription is required.
 
 ## G2 menus
 
@@ -18,8 +18,10 @@ Even Hub simulator captures use sample data. Home shows the destinations availab
 | --- | --- |
 | Swipe | Move through a list. On a quote, browse the next or previous symbol in that group. |
 | Tap | Select a row or open options for the current quote or chart. |
-| Double tap | Go back one step. A chart returns to its quote. At Home, exit immediately. |
+| Double tap | Go back one step. A chart returns to its quote. From Home, return to portfolio stats. From stats, open the exit prompt. |
 | Hold | Jump to Home from a list, quote, chart, or snapshot. |
+
+Tap portfolio stats to open Home. Choose **Exit…** to open the [exit prompt](docs/g2-exit.png). **Cancel** is selected first. Double tap or tap **Cancel** to go back. Only **Confirm exit** closes Sightline.
 
 To compare positions, open **Holdings**, tap a symbol and swipe through the other supported holdings. Double tap to return to the list. **Movers**, **Favorites** and **Overview** each keep their own browsing order. Tap or double tap to dismiss a price alert.
 
@@ -29,7 +31,7 @@ For a phone-only IBKR snapshot without a manual CSV upload, see [Set up Sync fro
 
 1. Pair G2 in Even Realities 2.2.10 or later. Upload **Sightline.ehpk** in the [Even Hub portal](https://hub.evenrealities.com/login). If the portal assigns a different package ID, update app.json and rebuild using the Develop instructions below.
 2. For a private build use **Even Hub → Me → Apps → Private builds → Install** and launch from the phone. For the glasses menu, promote the build from Private to Beta in Builds. Add your Even account under Testing group, accept the email invite, check that your status is Active, then install under Beta tester. [Beta instructions](https://hub.evenrealities.com/docs/test/beta-testing)
-3. On G2, select **Quotes & charts** to browse symbols. Tap a quote to change the interval, add or remove a favorite, switch between stocks and crypto, or choose **Show chart**. Tap the chart for interval, zoom, indicator, style and applicable cost basis controls. Choose **Zoom** for 6, 12, 24 (default), 36 or 48 bars. On your phone, **Charts → US stocks** lets you search for a specific ticker. Fewer bars give you wider candles. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.
+3. On G2, select **Quotes & charts** to browse symbols. Tap a quote to change the interval, add or remove a favorite, or choose **Show chart**. Tap the chart for interval, zoom, indicator, style and applicable cost basis controls. Choose **Zoom** for 6, 12, 24 (default), 36 or 48 bars. On your phone, **Charts** lets you search for a specific ticker. Fewer bars give you wider candles. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.
 4. In IBKR Mobile, save an English single-account Activity Statement as CSV with NAV, Open Positions, Financial Instrument Information and the Realized & Unrealized Performance Summary. In Sightline choose **Portfolio → Import IBKR statement** or **Paste statement text**. The portfolio reflects the statement period. Import a newer statement to update it. When local storage is available, Sightline keeps the parsed snapshot on this device until you clear it. [IBKR Mobile statements](https://www.ibkrguides.com/iphone/statements.htm)
 5. Swipe from portfolio stats to browse the holdings list. Tap a highlighted holding to open its quote, then double tap to return. On your phone, tap a position to expand its details or tap **Chart** beside it. The public feed needs a recognizable US listing in USD. Opening a chart sends that ticker to the price provider.
 
@@ -48,11 +50,11 @@ Quotes older than two minutes drop out of estimates, including during market clo
 **Favorites, movers, alerts, indicators and cost basis** work directly on iPhone and G2:
 - **Favorites** — Star a chart on iPhone or choose **Add favorite** from a G2 quote, reorder them under **Overview**, and swipe through your saved list on G2.
 - **Portfolio movers** — Open **Movers since statement** from an imported portfolio or **Home → Movers** on G2 to rank eligible US stocks by unadjusted daily close change since the statement end date (ten holdings per batch, with a prompt to check more).
-- **Price alerts** — Tap the bell icon on any US stock or crypto chart to save up to five one-shot targets locally. Alerts check once per minute while Sightline is visible and display a notification on iPhone and G2.
+- **Price alerts** — Tap the bell icon on a US stock chart to save up to five one-shot targets locally. Alerts check once per minute while Sightline is visible and display a notification on iPhone and G2.
 - **Chart indicators** — Choose **SMA 20**, **RSI 14**, or **Volume** (one at a time) from the phone picker or G2 chart menu.
 - **Cost basis line** — Holding charts display a dashed **Avg** line at your per-share average cost when the holding and chart currency match. Toggle it on the phone or in the G2 chart menu.
 
-US stock history comes from [Fintable](https://fintable.io/docs) and covers IEX trades. It may be cached or delayed. Sightline checks every minute at 1m, 5m, 15m, 1h and 1D. **Crypto** checks Kraken's public USD prices every 15 seconds and also supports 4h. **Snapshot** displays a static chart image saved with TradingView's camera button.
+US stock history comes from [Fintable](https://fintable.io/docs) and covers IEX trades. It may be cached or delayed. Sightline checks every minute at 1m, 5m, 15m, 1h and 1D. **Snapshot** displays a static chart image saved with TradingView's camera button.
 
 Keep Even running. iOS can suspend updates when locked or backgrounded, especially on private builds. Sightline refreshes markets and portfolios on return and remembers the standalone chart settings when storage is available. [Even lifecycle](https://hub.evenrealities.com/docs/build/background-lifecycle)
 

@@ -1,7 +1,7 @@
-import { loadMarket, markets, type Provider } from './market.ts'
+import { stockHistory } from './market.ts'
 
 interface Instrument {
-  provider: 'stock' | 'kraken'
+  provider: 'stock'
   symbol: string
 }
 
@@ -17,10 +17,8 @@ const storageKey = 'sightline.alerts.v1'
 const limit = 5
 const minute = 60_000
 
-function supported(provider: Provider, symbol: string): provider is Instrument['provider'] {
-  if (typeof symbol !== 'string') return false
-  return provider === 'stock' ? /^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol)
-    : provider === 'kraken' && markets.includes(symbol)
+function supported(symbol: unknown): symbol is string {
+  return typeof symbol === 'string' && /^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol)
 }
 
 function key(item: Instrument) {
@@ -37,7 +35,7 @@ function restore() {
   const items: Target[] = []
   if (!Array.isArray(saved)) return items
   for (const item of saved) {
-    if (item && supported(item.provider, item.symbol) &&
+    if (item && item.provider === 'stock' && supported(item.symbol) &&
         (item.direction === 'above' || item.direction === 'below') &&
         Number.isFinite(item.target) && item.target > 0 &&
         Number.isSafeInteger(item.created) && item.created > 0 && item.created <= Date.now() &&
@@ -45,10 +43,6 @@ function restore() {
     if (items.length === limit) break
   }
   return items
-}
-
-function name(item: Instrument) {
-  return item.symbol + (item.provider === 'kraken' ? ' · Crypto' : ' · US stock')
 }
 
 export function mountAlerts(root: HTMLElement, notify: (alert: PriceAlert) => void | Promise<void>) {
@@ -80,11 +74,11 @@ export function mountAlerts(root: HTMLElement, notify: (alert: PriceAlert) => vo
   let request: AbortController | undefined
   const unavailable = new Set<string>()
 
-  function setSymbol(provider: Provider, symbol: string) {
-    if (current?.provider === provider && current.symbol === symbol) return
-    current = supported(provider, symbol) ? { provider, symbol } : undefined
+  function setSymbol(symbol: string) {
+    if (current?.symbol === symbol) return
+    current = supported(symbol) ? { provider: 'stock', symbol } : undefined
     form.hidden = !current
-    form.querySelector('strong')!.textContent = current ? name(current) : ''
+    form.querySelector('strong')!.textContent = current?.symbol ?? ''
     input.value = ''
   }
 
@@ -93,7 +87,7 @@ export function mountAlerts(root: HTMLElement, notify: (alert: PriceAlert) => vo
     list.replaceChildren(...targets.map(item => {
       const row = document.createElement('li')
       const label = document.createElement('div')
-      label.textContent = name(item) + (item.direction === 'above' ? ' ≥ $' : ' ≤ $') + item.target
+      label.textContent = item.symbol + (item.direction === 'above' ? ' ≥ $' : ' ≤ $') + item.target
       if (unavailable.has(key(item))) {
         const note = document.createElement('p')
         note.textContent = 'Waiting for a live price (market may be closed or delayed)'
@@ -163,7 +157,7 @@ export function mountAlerts(root: HTMLElement, notify: (alert: PriceAlert) => vo
     const id = key(instrument)
     let bars
     try {
-      ({ bars } = await loadMarket(provider, symbol, 1, signal))
+      ({ bars } = await stockHistory(symbol, 1, signal))
       const bar = bars.at(-1)!
       const age = Date.now() - bar.time * 1000
       if (age < 0 || age > 150_000) throw Error('Stale price')

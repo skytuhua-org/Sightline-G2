@@ -45,7 +45,7 @@
         </div>
       <div id="search" hidden>
         <form id="lookup" role="search">
-          <input type="search" id="query" aria-label="Company, ticker or crypto" name="ticker" placeholder="Search symbol or company…" enterkeyhint="search" maxlength="128" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" required>
+          <input type="search" id="query" aria-label="Company or stock ticker" name="ticker" placeholder="Search symbol or company…" enterkeyhint="search" maxlength="128" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" required>
           <button type="submit" aria-label="Search">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
           </button>
@@ -144,12 +144,8 @@
           <button id="backPortfolio">Back to portfolio</button>
           <div id="moverList"></div>
         </div>
-        <div id="providers" class="segmented" role="group" aria-label="Market data provider" hidden>
-          <button value="stock" aria-pressed="true">US stocks</button>
-          <button value="kraken" aria-pressed="false">Crypto</button>
-        </div>
         <div id="market">
-          <label>Market<select id="symbol"></select></label>
+          <label>Stock<select id="symbol"></select></label>
           <label>Zoom<select id="zoom"></select></label>
           <label>Indicator<select id="indicator"></select></label>
           <label id="basisToggle" hidden><input id="basis" type="checkbox" checked> Cost basis</label>
@@ -170,7 +166,7 @@
         <dl>
           <div><dt>Swipe</dt><dd id="swipeHint">Change market</dd></div>
           <div><dt>Tap</dt><dd id="tapHint">Chart menu</dd></div>
-          <div><dt>Double tap</dt><dd>Go back or exit at home</dd></div>
+          <div><dt>Double tap</dt><dd>Back · Confirm before exit</dd></div>
         </dl>
       </div>
     </aside>
