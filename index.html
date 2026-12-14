@@ -114,14 +114,24 @@
             <button id="reload">Refresh</button>
           </div>
           <p id="portfolioNote" role="status"></p>
+          <details id="flex" hidden>
+            <summary>Sync from IBKR Flex</summary>
+            <p>Fetch an end-of-day snapshot. A successful sync replaces your saved portfolio on this device.</p>
+            <p>In IBKR Client Portal, open Flex Queries. Create a single-account Activity query for the last business day in XML. Include base currency under Account Information, Equity Summary in Base and Open Positions (Summary). Use YYYYMMDD dates.</p>
+            <label>Flex Query ID<input id="flexQuery" inputmode="numeric" autocomplete="off"></label>
+            <label>Flex Web Service token<input id="flexToken" type="password" inputmode="numeric" autocomplete="off"></label>
+            <p>Enable Flex Web Service in IBKR to generate a reporting token. Never enter your IBKR password. The token goes directly to IBKR and is not saved by Sightline.</p>
+            <button class="primary" id="syncFlex" type="button">Fetch snapshot</button>
+            <p id="flexStatus" role="status"></p>
+          </details>
           <div id="balances"></div>
           <button id="showMovers" hidden>Movers since statement</button>
           <h2 id="positionsTitle" hidden>Positions</h2>
           <input type="search" id="filter" aria-label="Filter positions" placeholder="Filter positions…" autocomplete="off" hidden>
           <div id="positions"></div>
-          <p id="importHelp">In IBKR Mobile, save an English Activity Statement as CSV. Your file stays on this device.</p>
+          <p id="importHelp">You can also import an English Activity Statement CSV or Flex XML file.</p>
           <div class="imports">
-            <input id="statement" type="file" accept=".csv,text/csv" hidden>
+            <input id="statement" type="file" accept=".csv,.xml,text/csv,application/xml,text/xml" hidden>
             <button id="importStatement">Import IBKR statement</button>
             <button id="clearStatement" hidden>Clear statement</button>
           </div>

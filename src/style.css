@@ -601,3 +601,25 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 3p
   #providers { flex-basis: 100% }
   #quote { column-gap: 8px }
 }
+
+#flex {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin: 12px 0;
+  padding: 0 16px;
+}
+#flex summary { cursor: pointer; font-weight: 600; padding: 14px 0 }
+#flex p { margin: 0 0 12px; font-size: 13px; color: var(--muted) }
+#flex label { display: block; margin: 12px 0 }
+#flex input {
+  display: block;
+  padding: 10px;
+  width: 100%;
+  margin-top: 4px;
+  font-size: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+#flex button { width: 100%; margin-bottom: 12px }
+#flex #flexStatus { color: var(--accent) }

@@ -12,6 +12,8 @@ Even Hub simulator captures with sample data. Swipe to move the outline and tap 
 
 ## Use just your iPhone and G2
 
+For a phone-only IBKR snapshot without a manual CSV upload, see [Set up Sync from IBKR Flex](IBKR.md#phone-only-ibkr-snapshots).
+
 1. Pair G2 in Even Realities 2.2.10 or later. Upload **Sightline.ehpk** in the [Even Hub portal](https://hub.evenrealities.com/login). If the portal assigns a different package ID, update app.json and rebuild using the Develop instructions below.
 2. For a private build use **Even Hub → Me → Apps → Private builds → Install** and launch from the phone. For the glasses menu, promote the build from Private to Beta in Builds. Add your Even account under Testing group, accept the email invite, check that your status is Active, then install under Beta tester. [Beta instructions](https://hub.evenrealities.com/docs/test/beta-testing)
 3. Under **Charts → US stocks**, enter a ticker like NVDA and tap the search icon. On G2, swipe to change symbols and tap for the chart menu. Swipe through the options and tap to select. Choose **Zoom** for 6, 12, 24 (default), 36 or 48 bars. Fewer bars give you wider candles. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.

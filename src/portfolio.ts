@@ -1,3 +1,4 @@
+import { parseFlex, syncFlex } from './flex.ts'
 import { canvas, message } from './display.ts'
 import { hasUSChart, parseStatement, type Amount, type Holding, type Portfolio } from './statement.ts'
 
@@ -148,6 +149,41 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   let timer: number
   let request: AbortController | undefined
   let active = false
+  const flex = el('flex') as HTMLDetailsElement
+  const token = el('flexToken') as HTMLInputElement
+  const query = el('flexQuery') as HTMLInputElement
+  const sync = el('syncFlex') as HTMLButtonElement
+  const progress = el('flexStatus')
+  flex.hidden = paired
+  function cancelSync() {
+    if (paired) return
+    request?.abort()
+    token.value = ''
+    sync.disabled = false
+    progress.textContent = ''
+  }
+  flex.ontoggle = () => { if (!flex.open) cancelSync() }
+  window.addEventListener('pagehide', cancelSync)
+  sync.onclick = async () => {
+    if (paired || !active || sync.disabled) return
+    const controller = new AbortController()
+    request = controller
+    sync.disabled = true
+    progress.textContent = 'Requesting your report from IBKR…'
+    const timeout = window.setTimeout(() => controller.abort('timeout'), 45000)
+    try {
+      const report = syncFlex(token.value.trim(), query.value.trim(), controller.signal)
+      token.value = ''
+      const data = await report
+      if (active && !controller.signal.aborted) replaceStatement(data)
+    } catch (error) {
+      if (controller.signal.reason === 'timeout') progress.textContent = 'IBKR timed out. Try again later.'
+      else if (!controller.signal.aborted) progress.textContent = error instanceof Error ? error.message : 'Sync failed.'
+    } finally {
+      clearTimeout(timeout)
+      if (request === controller) sync.disabled = false
+    }
+  }
 
   function filterPositions() {
     if (!current) return
@@ -245,6 +281,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
 
   function stop() {
     active = false
+    cancelSync()
     clearTimeout(timer)
     request?.abort()
     clear()
@@ -259,8 +296,8 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     el('showMovers').hidden = !statement?.holdings.some(hasUSChart)
     if (statement) return show(statement)
     if (!paired) {
-      note.textContent = 'Import an IBKR CSV statement on iPhone, or pair with desktop Gateway.'
-      render(message('No IBKR portfolio yet', 'Import CSV on iPhone · Tap for menu'), 'Waiting for CSV')
+      note.textContent = 'Sync a snapshot from IBKR Flex or import a statement. Live data requires desktop pairing.'
+      render(message('No IBKR portfolio yet', 'Sync on iPhone · Tap for menu'), 'Waiting for portfolio')
       return
     }
     if (!current) {
@@ -300,19 +337,25 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   }
   el('reload').onclick = refresh
   el('importStatement').onclick = () => file.click()
+  function replaceStatement(data: Portfolio) {
+    cancelSync()
+    flex.open = false
+    statement = data
+    persist(statement)
+    csv.value = ''
+    paste.open = false
+    filter.value = ''
+    page = 0
+    clear()
+    void refresh()
+  }
   async function importStatement(input: Blob) {
+    cancelSync()
     try {
       if (input.size > 10 * 1024 * 1024) throw Error('Choose a CSV smaller than 10 MB.')
       const text = await input.text()
       if (!active) return
-      statement = parseStatement(text)
-      persist(statement)
-      csv.value = ''
-      paste.open = false
-      filter.value = ''
-      page = 0
-      clear()
-      void refresh()
+      replaceStatement(text.trimStart().startsWith('<') ? parseFlex(text) : parseStatement(text))
     } catch (error) {
       note.textContent = error instanceof Error ? error.message : 'Unable to import statement.'
     }
@@ -325,6 +368,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     if (input) void importStatement(input)
   }
   el('clearStatement').onclick = () => {
+    cancelSync()
     statement = undefined
     persist(undefined)
     csv.value = ''
@@ -348,7 +392,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     openHoldings() {
       if (!current?.holdings.length) {
         page = 0
-        if (!current) render(message('No portfolio charts yet', 'Import IBKR CSV on iPhone · Tap for menu'), 'Waiting for CSV')
+        if (!current) render(message('No portfolio charts yet', 'Sync on iPhone · Tap for menu'), 'Waiting for portfolio')
         else draw()
         return
       }

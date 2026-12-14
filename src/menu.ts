@@ -27,7 +27,7 @@ function money(value: number, signed = false, compact = true) {
 export function portfolioPanel(data?: Portfolio): Panel {
   if (!data) return {
     label: 'Sightline', title: 'Portfolio',
-    rows: [['No account loaded', ''], ['Import an IBKR CSV', ''], ['on your phone', '']]
+    rows: [['No account loaded', ''], ['Sync or import', ''], ['on your phone', '']]
   }
   const prefix = data.currency === 'USD' ? '$' : data.currency + ' '
   const rows: MenuRow[] = []
@@ -37,7 +37,7 @@ export function portfolioPanel(data?: Portfolio): Panel {
   if (data.cash != null) rows.push(['Cash', prefix + money(data.cash)])
   if (rows.length < 3) rows.push(['Holdings', String(data.holdings.length)])
   return {
-    label: 'Portfolio',
+    label: data.period && /^\d{4}-\d{2}-\d{2}$/.test(data.period) ? 'As of ' + data.period : 'Portfolio',
     title: data.net == null ? data.currency : prefix + money(data.net, false, false),
     rows
   }

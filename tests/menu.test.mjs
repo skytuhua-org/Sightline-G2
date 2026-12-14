@@ -69,7 +69,7 @@ test('portfolio separates a signed change from cash and supports missing data', 
   const statement = portfolioPanel({ ...data, currency: 'EUR', daily: null, realized: 0, cash: 12345678 })
   assert.deepEqual(statement.rows[1], ['Realized', '0'])
   assert.deepEqual(statement.rows[2], ['Cash', 'EUR 12.35M'])
-  assert.match(portfolioPanel().rows[1][0], /IBKR/)
+  assert.match(portfolioPanel().rows[1][0], /Sync/)
 })
 
 test('hybrid and text-only menus fit G2 geometry, stacking and event limits', () => {
