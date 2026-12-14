@@ -22,5 +22,5 @@ export function findMarket(transcript: string) {
   })
   if (matches.length !== 1) return
   const symbol = matches[0]
-  return { symbol, ibkr: stocks.includes(symbol) }
+  return { symbol, stock: stocks.includes(symbol) }
 }

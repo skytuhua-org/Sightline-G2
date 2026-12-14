@@ -6,7 +6,7 @@ import { chartSymbol, hasUSChart, parseStatement, type Amount, type Holding, typ
 
 type Metric = [string, Amount, boolean?]
 type Render = (frame: HTMLCanvasElement, status: string, stats?: MenuPage) => void
-export type Selection = { holding: Holding, account: string, fromMovers?: boolean }
+export type Selection = { holding: Holding, fromMovers?: boolean }
 const el = (id: string) => document.getElementById(id)!
 
 function format([label, value, signed]: Metric) {
@@ -28,7 +28,7 @@ function metrics(data: Portfolio): Metric[] {
   if (data.coverage) {
     for (const item of items) item[0] = (['Net liquidation', 'Daily P&L', 'Unrealized P&L'].includes(item[0]) ? 'Est. ' : 'Report ') + item[0]
   }
-  return items.filter(item => !data.period || item[1] !== null)
+  return items.filter(item => item[1] !== null)
 }
 
 function position(row: Holding): Metric[] {
@@ -50,10 +50,6 @@ function cell(metric: Metric) {
   if (metric[2] && metric[1]) value.className = metric[1] > 0 ? 'gain' : 'loss'
   box.append(label, value)
   return box
-}
-
-function canChart(row: Holding) {
-  return !!row.contractId || hasUSChart(row)
 }
 
 function statsPageCount(data: Portfolio) {
@@ -97,7 +93,7 @@ function frame(data: Portfolio, page: number) {
     ctx.textAlign = 'left'
     ctx.fillText((holdingIndex + 1) + ' / ' + data.holdings.length, 10, 277)
     ctx.textAlign = 'right'
-    const hint = canChart(data.holdings[holdingIndex]) ? 'Tap for chart' : 'No chart'
+    const hint = hasUSChart(data.holdings[holdingIndex]) ? 'Tap for chart' : 'No chart'
     ctx.fillText(hint, 566, 277)
     return ctx.canvas
   }
@@ -105,8 +101,7 @@ function frame(data: Portfolio, page: number) {
   const items = all.slice(page * 6, page * 6 + 6)
   ctx.fillStyle = 'white'
   ctx.font = 'bold 26px sans-serif'
-  const account = data.accounts.find(a => a.key === data.selected)?.label ?? ''
-  const heading = statsPages > 1 ? `Stats ${page + 1}/${statsPages} · ${data.currency}` : 'Portfolio · ' + data.currency + '  ' + account
+  const heading = statsPages > 1 ? `Stats ${page + 1}/${statsPages} · ${data.currency}` : 'Portfolio · ' + data.currency
   ctx.fillText(heading, 10, 29, 375)
   ctx.textAlign = 'right'
   ctx.font = 'bold 21px sans-serif'
@@ -123,14 +118,13 @@ function frame(data: Portfolio, page: number) {
     ctx.fillText(format(item), x, y + 32, 267)
   })
   ctx.font = '18px sans-serif'
-  ctx.fillText(data.period ?? 'Updated ' + new Date(data.asOf).toLocaleTimeString(), 10, 274, 315)
+  ctx.fillText(data.period, 10, 274, 315)
   ctx.textAlign = 'right'
   ctx.fillText(data.holdings.length || statsPages > 1 ? 'Swipe · Tap for menu' : 'Tap for menu', 566, 274, 230)
   return ctx.canvas
 }
 
-export function portfolio(render: Render, open: (selection: Selection) => void) {
-  const account = el('account') as HTMLSelectElement
+export function portfolio(render: Render, open: (selection: Selection) => void, onReplace: () => void) {
   const file = el('statement') as HTMLInputElement
   const csv = el('csv') as HTMLTextAreaElement
   const paste = el('paste') as HTMLDetailsElement
@@ -138,12 +132,11 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   const filter = el('filter') as HTMLInputElement
   const positions = el('positions')
   const storageKey = 'sightline.portfolio.v1'
-  const paired = document.body.dataset.role !== 'standalone'
   let current: Portfolio | undefined
   let statement: Portfolio | undefined
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
-    if (saved && Array.isArray(saved.holdings) && typeof saved.currency === 'string') statement = saved
+    if (saved?.period && Array.isArray(saved.holdings) && typeof saved.currency === 'string') statement = saved
   } catch {}
   function persist(data: Portfolio | undefined) {
     try {
@@ -152,7 +145,6 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     } catch {}
   }
   let page = 0
-  let timer: number
   let request: AbortController | undefined
   let active = false
   const flex = el('flex') as HTMLDetailsElement
@@ -160,8 +152,6 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   const query = el('flexQuery') as HTMLInputElement
   const sync = el('syncFlex') as HTMLButtonElement
   const progress = el('flexStatus')
-  flex.hidden = paired
-  el('prices').hidden = paired
   const priceKey = el('priceKey') as HTMLInputElement
   const priceStatus = el('priceStatus')
   function configure(value: string) {
@@ -180,6 +170,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   el('stopPrices').onclick = () => {
     configure('')
     if (statement) show(statement)
+    onReplace()
   }
   window.addEventListener('pagehide', () => configure(''))
   function track(data: Portfolio) {
@@ -196,7 +187,6 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     })
   }
   function cancelSync() {
-    if (paired) return
     request?.abort()
     token.value = ''
     sync.disabled = false
@@ -205,7 +195,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   flex.ontoggle = () => { if (!flex.open) cancelSync() }
   window.addEventListener('pagehide', cancelSync)
   sync.onclick = async () => {
-    if (paired || !active || sync.disabled) return
+    if (!active || sync.disabled) return
     const controller = new AbortController()
     request = controller
     sync.disabled = true
@@ -241,7 +231,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
 
   function draw() {
     if (!current || !active) return
-    const status = current.period ? 'IBKR statement · ' + current.period : 'IBKR · ' + current.currency + ' · ' + account.selectedOptions[0].text
+    const status = 'IBKR statement · ' + current.period
     const pages = statsPageCount(current)
     const stats: MenuPage = {
       items: [],
@@ -249,7 +239,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
         label: (current.coverage ? 'Est. ' : 'Portfolio ') + (Math.min(page, pages - 1) + 1) + '/' + pages,
         title: current.currency + '    ' + (current.coverage ? current.coverage.count + '/' + current.holdings.length + ' priced' : current.holdings.length + ' positions'),
         rows: metrics(current).slice(page * 6, page * 6 + 6).map(item => [item[0], format(item)]),
-        footer: (current.period ?? 'Updated ' + new Date(current.asOf).toLocaleTimeString()) + '   ·   Tap for menu'
+        footer: current.period + '   ·   Tap for menu'
       }
     }
     render(frame(current, page), status, stats)
@@ -262,14 +252,10 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     const statsPages = statsPageCount(data)
     if (previous) {
       const idx = data.holdings.findIndex(row => row.symbol === previous.symbol &&
-        row.contractId === previous.contractId && row.currency === previous.currency)
+        row.assetClass === previous.assetClass && row.currency === previous.currency)
       page = idx >= 0 ? statsPages + idx : 0
     } else page = Math.min(page, statsPages + data.holdings.length - 1)
-    account.replaceChildren(...data.accounts.map(a => new Option(a.label, a.key)))
-    account.value = data.selected
-    account.disabled = data.accounts.length < 2
-    const when = data.period ? 'Statement · ' + data.period : 'Checked ' + new Date(data.asOf).toLocaleTimeString()
-    note.textContent = data.currency + ' · ' + when + (data.period ? '' : ' · Refreshes every 20s')
+    note.textContent = data.currency + ' · Statement · ' + data.period
     el('importHelp').hidden = true
     el('balances').replaceChildren(...metrics(data).map(cell))
     el('positionsTitle').hidden = false
@@ -280,7 +266,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
       const section = document.createElement('div')
       section.className = 'position'
       const details = document.createElement('details')
-      details.id = 'position-' + (row.contractId ?? index)
+      details.id = 'position-' + index
       details.open = expanded.has(details.id)
       const summary = document.createElement('summary')
       const title = document.createElement('strong')
@@ -303,15 +289,15 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
       info.textContent = [row.name, row.exchange, row.currency].filter(Boolean).join(' · ')
       const stats = document.createElement('div')
       stats.className = 'stats'
-      stats.append(...position(row).filter(item => !data.period || item[1] !== null).map(cell))
+      stats.append(...position(row).filter(item => item[1] !== null).map(cell))
       details.append(summary, info, stats)
       const action = document.createElement('button')
-      action.textContent = canChart(row) ? 'Chart' : 'No chart'
+      action.textContent = hasUSChart(row) ? 'Chart' : 'No chart'
       action.setAttribute('aria-label', action.textContent + ' for ' + row.symbol)
-      action.disabled = !canChart(row)
+      action.disabled = !hasUSChart(row)
       action.onclick = () => {
         page = statsPageCount(data) + index
-        open({ holding: row, account: data.selected })
+        open({ holding: row })
       }
       section.append(details, action)
       return section
@@ -331,63 +317,22 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   }
 
   function stop() {
+    priceKey.value = ''
     stopQuotes()
     active = false
     cancelSync()
-    clearTimeout(timer)
-    request?.abort()
     clear()
   }
 
-  async function refresh() {
+  function refresh() {
     if (!active) return
-    clearTimeout(timer)
-    request?.abort()
-    el('gateway').hidden = !!statement || !paired
     el('clearStatement').hidden = !statement
     el('showMovers').hidden = !statement?.holdings.some(hasUSChart)
     if (statement) return track(statement)
-    if (!paired) {
-      note.textContent = 'Sync a snapshot from IBKR Flex or import a statement. Use Finnhub for estimated US stock values.'
-      render(message('No IBKR portfolio yet', 'Sync on iPhone · Tap for menu'), 'Waiting for portfolio')
-      return
-    }
-    if (!current) {
-      note.textContent = 'Connecting to IBKR…'
-      render(message('IBKR portfolio', 'Checking Gateway…'), 'Connecting')
-    }
-    const controller = new AbortController()
-    request = controller
-    const timeout = window.setTimeout(() => controller.abort('timeout'), 21000)
-    try {
-      const path = './portfolio' + (account.value ? '/' + account.value : '')
-      const response = await fetch(path, { headers: { 'X-Sightline': 'portfolio' }, signal: controller.signal })
-      if (response.status === 404) throw Error('Scan the latest QR code to reconnect.')
-      const data = await response.json()
-      if (controller.signal.aborted) return
-      if (!response.ok) throw Error(data.error)
-      persist(data)
-      show(data)
-    } catch (error) {
-      if (controller.signal.aborted && controller.signal.reason !== 'timeout') return
-      clear()
-      const reason = controller.signal.aborted || error instanceof TypeError ? 'Check your desktop connection and tap Refresh.'
-        : error instanceof Error ? error.message : 'Check the desktop connection.'
-      note.textContent = reason
-      render(message('IBKR portfolio', reason), 'Portfolio unavailable · retrying')
-    } finally {
-      clearTimeout(timeout)
-      if (active && request === controller && !statement) timer = window.setTimeout(refresh, 20000)
-    }
+    note.textContent = 'Sync a snapshot from IBKR Flex or import a statement. Use Finnhub for estimated US stock values.'
+    render(message('No IBKR portfolio yet', 'Sync on iPhone · Tap for menu'), 'Waiting for portfolio')
   }
 
-  account.onchange = () => {
-    page = 0
-    filter.value = ''
-    clear()
-    void refresh()
-  }
-  el('reload').onclick = refresh
   el('importStatement').onclick = () => file.click()
   function replaceStatement(data: Portfolio) {
     cancelSync()
@@ -399,7 +344,8 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     filter.value = ''
     page = 0
     clear()
-    void refresh()
+    refresh()
+    onReplace()
   }
   async function importStatement(input: Blob) {
     cancelSync()
@@ -428,19 +374,14 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
     filter.value = ''
     page = 0
     clear()
-    void refresh()
+    refresh()
+    onReplace()
   }
   return {
     stop,
     get current() { return current ?? statement },
     get statement() { return statement },
-    get canRefresh() { return paired && !statement },
     get overview() { return !current || page < statsPageCount(current) },
-    get accounts() { return current?.accounts ?? [] },
-    chooseAccount(key: string) {
-      account.value = key
-      account.dispatchEvent(new Event('change'))
-    },
     reset() { page = 0; draw() },
     openHoldings() {
       if (!current?.holdings.length) {
@@ -452,7 +393,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
       page = statsPageCount(current)
       draw()
     },
-    start() { active = true; void refresh() },
+    start() { active = true; refresh() },
     gesture(action: 'tap' | number) {
       if (!current) return
       const statsPages = statsPageCount(current)
@@ -460,7 +401,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
       if (count <= 0) return
       const holding = page >= statsPages ? current.holdings[page - statsPages] : undefined
       if (action === 'tap') {
-        if (holding && canChart(holding)) open({ holding, account: current.selected })
+        if (holding && hasUSChart(holding)) open({ holding })
         return
       }
       page = (page + action + count) % count

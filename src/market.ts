@@ -1,5 +1,4 @@
 import type { UTCTimestamp } from 'lightweight-charts'
-import type { Holding } from './statement.ts'
 
 export const markets = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'ADA', 'LINK', 'LTC']
 export const intervals = [1, 5, 15, 60, 240, 1440]
@@ -14,14 +13,7 @@ export interface Candle {
   volume?: number
 }
 
-interface History {
-  bars: Candle[]
-  position?: Pick<Holding, 'contractId' | 'currency' | 'average' | 'quantity'>
-  delayed: boolean | null
-  frozen: boolean
-}
-
-export type Provider = 'stock' | 'ibkr' | 'kraken'
+export type Provider = 'stock' | 'kraken'
 
 interface StockBar {
   timestamp: string
@@ -83,24 +75,12 @@ export async function stockHistory(symbol: string, minutes: number, signal: Abor
   return { bars, source: 'Fintable · IEX history' }
 }
 
-export async function loadMarket(provider: Provider, symbol: string, minutes: number, signal: AbortSignal, holdingPath?: string) {
+export async function loadMarket(provider: Provider, symbol: string, minutes: number, signal: AbortSignal) {
   if (provider === 'stock') return stockHistory(symbol, minutes, signal)
-  if (provider === 'kraken') {
-    const response = await fetch(marketUrl(symbol, minutes), { signal, cache: 'no-store' })
-    if (!response.ok) throw Error('Kraken unavailable')
-    return { bars: candles(await response.json(), minutes), source: 'Kraken' }
-  }
-  const response = await fetch((holdingPath || './ibkr/' + symbol) + '/' + minutes, {
-    signal, cache: 'no-store', headers: { 'X-Sightline': holdingPath ? 'portfolio' : 'chart' }
-  })
-  if (response.status === 503 || response.status === 403) throw Error((await response.json()).error)
-  if (!response.ok) throw Error('Reconnect to the Sightline desktop app.')
-  const { bars, delayed, frozen, position }: History = await response.json()
-  const flags = ['IBKR']
-  if (frozen) flags.push('frozen')
-  if (delayed) flags.push('delayed')
-  if (delayed === null) flags.push('delay unknown')
-  return { bars, source: flags.join(' · '), position }
+  if (provider !== 'kraken') throw Error('Unsupported provider')
+  const response = await fetch(marketUrl(symbol, minutes), { signal, cache: 'no-store' })
+  if (!response.ok) throw Error('Kraken unavailable')
+  return { bars: candles(await response.json(), minutes), source: 'Kraken' }
 }
 
 export function marketUrl(symbol: string, interval: number) {

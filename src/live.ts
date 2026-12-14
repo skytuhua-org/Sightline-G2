@@ -72,6 +72,7 @@ export function watch(symbols: string[], update: Update) {
   let retry: number
   let pollTimer: number
   let controller: AbortController | undefined
+  let polling = false
   let stopped = false
   let dirty = false
   let lastPaint = 0
@@ -125,12 +126,19 @@ export function watch(symbols: string[], update: Update) {
     connection.onclose = () => {
       if (stopped) return
       dirty = true
+      // Don't leave the slow streaming refresh timer in place after a disconnect.
+      if (!polling) {
+        clearTimeout(pollTimer)
+        pollTimer = window.setTimeout(poll, Math.max(0, nextAllowed - Date.now()))
+      }
       retry = window.setTimeout(stream, 30000)
     }
   }
 
   // Seed previous closes and fall back to spaced HTTP quotes if streaming is blocked.
   async function poll() {
+    if (stopped || polling) return
+    polling = true
     const symbol = list[index++ % list.length]
     controller = new AbortController()
     const timeout = window.setTimeout(() => controller?.abort(), 7000)
@@ -166,6 +174,7 @@ export function watch(symbols: string[], update: Update) {
       if (stopped) return
       status = 'Quote request failed. Retrying.'
     } finally {
+      polling = false
       clearTimeout(timeout)
     }
     dirty = true

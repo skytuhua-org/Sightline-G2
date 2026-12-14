@@ -247,9 +247,7 @@ export function glasses(
     refresh()
   }
 
-  if (document.body.dataset.role !== 'sender') {
-    void connect().catch(() => status('G2 · reopen in Even Hub', false))
-  }
+  void connect().catch(() => status('G2 · reopen in Even Hub', false))
 
   return {
     get bridge() { return bridge },

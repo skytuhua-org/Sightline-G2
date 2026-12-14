@@ -4,7 +4,7 @@ import { createFavorites } from '../src/favorites.ts'
 
 const stock = { provider: 'stock', symbol: 'BTC' }
 const crypto = { provider: 'kraken', symbol: 'BTC' }
-const apple = { provider: 'ibkr', symbol: 'AAPL' }
+const apple = { provider: 'stock', symbol: 'AAPL' }
 
 function storage(initial) {
   const data = new Map([['sightline.favorites', initial]])
@@ -58,4 +58,9 @@ test('blocked storage leaves favorites usable for this session', () => {
   const favorites = createFavorites({ getItem: blocked, setItem: blocked })
   favorites.toggle(crypto)
   assert.deepEqual(favorites.next(stock, 1), crypto)
+})
+
+test('old IBKR favorites migrate to the US stock feed without duplicates', () => {
+  const saved = storage(JSON.stringify([{ provider: 'ibkr', symbol: 'AAPL' }, apple, crypto]))
+  assert.deepEqual(createFavorites(saved).items, [apple, crypto])
 })

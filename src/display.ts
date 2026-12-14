@@ -178,24 +178,19 @@ function addIndicator(
 }
 
 // Normalize a dark or light chart to black background with 16 levels of green on G2.
-export function mirrorFrame(source: HTMLImageElement | HTMLVideoElement, note?: string, focus = 'full') {
+export function snapshotFrame(source: HTMLImageElement, note: string) {
   const ctx = blank()
-  const width = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth
-  const height = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight
+  const width = source.naturalWidth
+  const height = source.naturalHeight
   if (!width || !height) throw Error('Empty image')
   const areaHeight = note ? 256 : 288
-  const zoom = focus === 'full' ? 1 : 2
-  const scale = Math.min(576 / width, areaHeight / height) * zoom
+  const scale = Math.min(576 / width, areaHeight / height)
   const w = Math.max(1, Math.min(576, Math.round(width * scale)))
   const h = Math.max(1, Math.min(areaHeight, Math.round(height * scale)))
-  const cropWidth = Math.min(width, w / scale)
-  const cropHeight = Math.min(height, h / scale)
-  const left = (width - cropWidth) * (focus === 'right' || focus === 'bottom' ? 1 : .5)
-  const top = (height - cropHeight) * (focus === 'bottom' ? 1 : .5)
   const x = Math.floor((576 - w) / 2)
   const y = Math.floor((areaHeight - h) / 2)
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(source, left, top, cropWidth, cropHeight, x, y, w, h)
+  ctx.drawImage(source, x, y, w, h)
   const image = ctx.getImageData(x, y, w, h)
   const pixels = image.data
   let total = 0

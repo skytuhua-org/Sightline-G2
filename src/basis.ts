@@ -1,5 +1,4 @@
 import { LineStyle, type AutoscaleInfo, type ISeriesApi } from 'lightweight-charts'
-import stocks from '../ibkr-symbols.json' with { type: 'json' }
 import type { Provider } from './market.ts'
 import { hasUSChart, type Holding } from './statement.ts'
 
@@ -14,9 +13,6 @@ export function holdingBasis(holding: Holding | undefined, provider: Provider, c
   if (!Number.isFinite(holding.quantity) || holding.quantity === 0) return
   if (currency !== undefined && currency !== holding.currency) return
 
-  // IBKR contracts trade in their own currency. Symbol-only feeds quote US listings in USD.
-  if (provider === 'ibkr' && holding.contractId) return holding.average
-  if (provider === 'ibkr' && !stocks.includes(holding.symbol)) return
   if (hasUSChart(holding)) return holding.average
 }
 

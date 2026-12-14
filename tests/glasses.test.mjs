@@ -27,7 +27,6 @@ function setup(t, rejectPatch = false) {
   }
   globalThis.window = { setTimeout }
   globalThis.document = {
-    body: { dataset: { role: 'standalone' } },
     createElement() {
       return {
         getContext() {

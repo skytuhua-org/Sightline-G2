@@ -15,6 +15,7 @@ async function test() {
     await page.addInitScript(data => localStorage.setItem('sightline.portfolio.v1', JSON.stringify(data)), report)
     let count = 0
     let limited = false
+    let last = 240
     let stream
     await page.routeWebSocket('wss://ws.finnhub.io/**', ws => {
       stream = ws
@@ -26,7 +27,7 @@ async function test() {
       assert.equal(url.searchParams.get('symbol'), 'AAPL')
       assert.equal(url.searchParams.get('token'), 'test-only')
       count++
-      return route.fulfill({ status: limited ? 429 : 200, json: { c: 240, pc: 236, t: Math.floor(Date.now()/1000) } })
+      return route.fulfill({ status: limited ? 429 : 200, json: { c: last, pc: 236, t: Math.floor(Date.now()/1000) } })
     })
     await page.goto('http://127.0.0.1:5201')
     await page.click('#prices summary')
@@ -43,15 +44,20 @@ async function test() {
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true)
     assert.equal(await page.evaluate(() => localStorage.getItem('sightline.portfolio.v1')), JSON.stringify(report))
     assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('test-only'))
+    // Simulate a dropped stream. HTTP should recover before the 60s seed refresh.
+    last = 244
+    stream.close()
+    await balance('12,408')
+    assert.equal(count, 2)
     await page.click('#stopPrices')
     await balance('12,345')
     limited = true
     await start()
     await page.waitForFunction(() => document.querySelector('#priceStatus').textContent.includes('limit reached'), null, { timeout: 8000 })
     await page.waitForTimeout(5500)
-    assert.equal(count, 2)
+    assert.equal(count, 3)
     assert.deepEqual(errors, [])
-    console.log('Snapshot, stream, statement preservation, key removal and rate limit passed.')
+    console.log('Snapshot, stream, disconnect fallback, statement preservation, key removal and rate limit passed.')
   } finally { await browser.close() }
 }
 test().catch(error => { console.error(error); process.exitCode = 1 })

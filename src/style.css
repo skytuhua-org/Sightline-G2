@@ -47,7 +47,7 @@ p, dl { color: var(--muted); font-size: 13.5px; line-height: 1.5 }
 a { color: var(--blue); text-decoration: none }
 a:hover { text-decoration: underline; text-underline-offset: 4px }
 .gain { color: var(--positive) }
-.loss, #error, #connection { color: var(--negative) }
+.loss, #error { color: var(--negative) }
 .ready { color: var(--positive) }
 strong, dt { font-weight: 620 }
 svg {
@@ -62,7 +62,7 @@ svg {
 }
 button, input, select, textarea { font: inherit; color: inherit; min-width: 0 }
 button, select, summary { min-height: 42px; cursor: pointer; touch-action: manipulation }
-button, .brand, .device, h2, #open, .permission { display: flex; align-items: center; gap: 7px }
+button, .brand, .device, h2, #open { display: flex; align-items: center; gap: 7px }
 button {
   justify-content: center;
   background: transparent;
@@ -102,7 +102,7 @@ label { font-size: 12.5px; color: var(--muted); font-weight: 550; letter-spacing
   padding: 8px 14px;
   border-radius: 10px;
 }
-header, .title, .caption, dl div, .position summary, .portfolio-head, #chartTools {
+header, .title, .caption, dl div, .position summary, #chartTools {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -158,8 +158,7 @@ header { min-height: 56px; flex-wrap: wrap; padding-block: 10px 8px }
 #lookup:focus-within { border-color: #0f172a }
 #query { flex: 1; border: 0; background: transparent; outline: none; padding: 10px 12px }
 #lookup button { min-width: 40px; min-height: 36px; color: var(--muted) }
-#voiceHint, #voiceStatus:not(:empty) { margin-top: 6px; font-size: 12.5px }
-#search:not(:focus-within):has(#speak[hidden]) #voiceHint { display: none }
+#searchStatus:not(:empty) { margin-top: 6px; font-size: 12.5px }
 #search { margin-bottom: 12px }
 .title { min-height: 44px; gap: 4px; margin-bottom: 8px }
 .title h1 { margin-right: auto }
@@ -306,7 +305,7 @@ header { min-height: 56px; flex-wrap: wrap; padding-block: 10px 8px }
 #bar dt { text-transform: uppercase; font-size: 10.5px; letter-spacing: .04em; font-weight: 600; color: var(--muted); margin-bottom: 2px }
 #bar dd { font-size: clamp(12.5px, 3.4vw, 15px); font-weight: 640; overflow-wrap: anywhere }
 #bar dd:not([class]) { color: #0f172a }
-#error:not(:empty), #connection, #receiving {
+#error:not(:empty) {
   margin-top: 12px;
   padding: 11px 14px;
   border-radius: 11px;
@@ -373,15 +372,6 @@ header { min-height: 56px; flex-wrap: wrap; padding-block: 10px 8px }
 #indices span { display: block; font-size: 13px; font-weight: 560 }
 #indices canvas { width: 100%; height: auto }
 #indices strong { overflow-wrap: anywhere; font-weight: 660 }
-.portfolio-head {
-  align-items: end;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 12px 14px;
-  margin-bottom: 12px;
-}
-.portfolio-head label { flex: 1; min-width: 0 }
 #portfolioNote, #importHelp { overflow-wrap: anywhere; margin-bottom: 10px; font-size: 13px }
 #balances {
   display: grid;
@@ -502,7 +492,7 @@ header { min-height: 56px; flex-wrap: wrap; padding-block: 10px 8px }
 #moverList > p { margin-bottom: 10px }
 #moverList .position { padding: 12px 0; align-items: center }
 #moverList .position button { margin-top: 0 }
-#image, #tab {
+#image {
   width: 100%;
   display: flex;
   align-items: center;
@@ -513,7 +503,6 @@ header { min-height: 56px; flex-wrap: wrap; padding-block: 10px 8px }
   border-radius: var(--radius);
   padding: 16px;
 }
-#tab label { flex-shrink: 0 }
 aside > div {
   margin-top: 16px;
   background: var(--card);
@@ -521,10 +510,6 @@ aside > div {
   border-radius: var(--radius);
   padding: 16px;
 }
-#pairing p { margin-top: 10px }
-#qr { display: block; width: 176px !important; height: auto !important; max-width: 100%; margin: 16px auto }
-.permission { font-size: 14.5px; color: inherit; min-height: 42px }
-.permission input { accent-color: #0f172a; width: 19px; height: 19px; margin: 0 }
 #gestures dl { margin-top: 8px; color: inherit }
 #gestures dl div { padding: 7px 0; border-top: 1px solid var(--divider) }
 #gestures dl div:first-child { border-top: 0 }
@@ -544,11 +529,6 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 3p
   .primary:enabled:hover, #importText:hover, #importStatement:hover { background: #1e293b }
   #mode button[aria-pressed=true]:hover, .segmented button[aria-pressed=true]:hover { background: #0f172a }
   .position button:enabled:hover { background: #e2e8f0 }
-}
-@media (min-width: 961px) {
-  body[data-role="sender"] { max-width: 1136px }
-  [data-role="sender"] main { display: grid; grid-template-columns: minmax(0, 1fr) 312px; gap: 28px }
-  #pairing { margin-top: 0 }
 }
 @media (max-width: 720px) {
   :root { scroll-padding-bottom: calc(82px + env(safe-area-inset-bottom)) }
@@ -589,7 +569,7 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 3p
   #market { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   #market label:first-child { grid-column: 1 / -1 }
   #controls { gap: 10px }
-  #image, #tab { flex-direction: column; align-items: stretch }
+  #image { flex-direction: column; align-items: stretch }
   #chartTools { gap: 4px }
   #balances strong { font-size: 15.5px }
 }

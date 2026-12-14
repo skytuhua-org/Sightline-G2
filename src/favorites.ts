@@ -17,7 +17,8 @@ function normalize(value: unknown): Favorite | undefined {
   const symbol = value.symbol.trim().toUpperCase()
   if (provider === 'stock' && /^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol)) return { provider, symbol }
   if (provider === 'kraken' && markets.includes(symbol)) return { provider, symbol }
-  if (provider === 'ibkr' && stocks.includes(symbol)) return { provider, symbol }
+  // Migrate saved US tickers from earlier paired versions.
+  if (provider === 'ibkr' && stocks.includes(symbol)) return { provider: 'stock', symbol }
 }
 
 function key(item: Favorite) {
@@ -139,7 +140,7 @@ export function createFavorites(storage?: StorageAccess) {
     }
 
     function row(item: Favorite, index: number) {
-      const source = { stock: 'US stock', kraken: 'Crypto', ibkr: 'IBKR' }[item.provider]
+      const source = { stock: 'US stock', kraken: 'Crypto' }[item.provider]
       const label = item.symbol + ' ' + source
       const entry = document.createElement('li')
       const open = button(item.symbol, 'Open ' + label, () => onSelect(item))

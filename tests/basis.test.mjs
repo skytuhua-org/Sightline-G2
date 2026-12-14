@@ -5,15 +5,11 @@ import { addBasis, holdingBasis } from '../src/basis.ts'
 
 const holding = { symbol: 'AMD', exchange: 'NASDAQ', currency: 'USD', average: 102, quantity: 3 }
 
-test('basis follows the selected stock listing or IBKR contract and its quote currency', () => {
+test('basis follows the selected stock listing and its quote currency', () => {
   assert.equal(holdingBasis(holding, 'stock'), 102)
   assert.equal(holdingBasis(holding, 'stock', 'EUR'), undefined)
   assert.equal(holdingBasis(holding, 'kraken'), undefined)
-  assert.equal(holdingBasis(holding, 'ibkr'), undefined)
-  assert.equal(holdingBasis({ ...holding, symbol: 'AAPL' }, 'ibkr'), 102)
   const foreign = { ...holding, exchange: 'TSE', currency: 'CAD', contractId: 42, quantity: -2 }
-  assert.equal(holdingBasis(foreign, 'ibkr'), 102)
-  assert.equal(holdingBasis(foreign, 'ibkr', 'USD'), undefined)
   assert.equal(holdingBasis(foreign, 'stock'), undefined)
 })
 

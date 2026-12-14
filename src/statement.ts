@@ -10,7 +10,6 @@ export interface Holding {
   name: string
   currency: string
   exchange?: string
-  contractId: number | null
   quantity: number
   price: Amount
   value: Amount
@@ -21,11 +20,8 @@ export interface Holding {
 }
 export interface Portfolio {
   coverage?: { count: number, oldest: number, complete: boolean }
-  accounts: { key: string, label: string }[]
-  selected: string
   currency: string
-  asOf: number
-  period?: string
+  period: string
   holdings: Holding[]
   net: Amount
   daily: Amount
@@ -47,7 +43,7 @@ export function chartSymbol(symbol: string) {
 export function hasUSChart(row: Holding) {
   if (row.assetClass !== undefined && row.assetClass !== 'STK') return false
   if (row.currency !== 'USD' || !/^[A-Z][A-Z0-9.-]{0,11}$/.test(chartSymbol(row.symbol))) return false
-  return row.exchange ? usListings.has(row.exchange) : !!row.contractId && stocks.includes(row.symbol)
+  return !!row.exchange && usListings.has(row.exchange)
 }
 
 function amount(raw: string) {
@@ -66,7 +62,7 @@ export function parseStatement(text: string): Portfolio {
   const summaries = new Set<string>()
   const lots = new Set<string>()
   const result: Portfolio = {
-    accounts: [], selected: '', currency: '', asOf: 0, holdings: [],
+    period: '', currency: '', holdings: [],
     net: null, daily: null, unrealized: null, realized: null, cash: null,
     buyingPower: null, available: null, excess: null, margin: null
   }
@@ -121,7 +117,6 @@ export function parseStatement(text: string): Portfolio {
     const holding = {
       symbol, name: symbol, currency, quantity,
       assetClass: field('Asset Category') === 'Stocks' ? 'STK' : 'OTHER',
-      contractId: null,
       price: amount(field('Close Price')), average: amount(field('Cost Price')),
       value: amount(field('Value')), unrealized: amount(field('Unrealized P/L')), realized: null
     }

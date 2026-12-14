@@ -52,12 +52,12 @@ function portfolioFromXml(doc: Document): Portfolio {
     return {
       symbol, name: row.getAttribute('description') || symbol, quantity, currency: unit,
       exchange: row.getAttribute('listingExchange') || '', assetClass: row.getAttribute('assetCategory') || '',
-      contractId: null, price: amount(row, 'markPrice'), average: amount(row, 'costBasisPrice'),
+      price: amount(row, 'markPrice'), average: amount(row, 'costBasisPrice'),
       value: amount(row, 'positionValue'), unrealized: amount(row, 'fifoPnlUnrealized'), realized: null
     }
   })
   return {
-    accounts: [], selected: '', period, currency, asOf: Date.parse(period), holdings, net,
+    period, currency, holdings, net,
     cash: amount(summary, 'cash'), daily: null, unrealized: null, realized: null,
     buyingPower: null, available: null, excess: null, margin: null
   }
