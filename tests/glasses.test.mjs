@@ -9,7 +9,7 @@ import { message } from '../src/display.ts'
 
 const page = {
   panel: { label: 'Portfolio', title: '$124,500', rows: [['Cash', '$14,200']] },
-  items: ['Portfolio stats', 'Portfolio charts', 'Exit…']
+  items: ['Portfolio', 'Holdings', 'Quotes & charts']
 }
 
 function setup(t, rejectPatch = false) {
@@ -81,7 +81,7 @@ test('failed text patch rebuilds natively, including transitions to wide lists a
   await drain()
   assert.equal(layouts.length, 2)
   assert.ok(layouts[1].textObject.some(text => text.content === panel.title))
-  display.showList({ panel: { ...panel, wide: true }, items: ['AAPL', 'Back'] })
+  display.showList({ panel: { ...panel, wide: true }, items: ['AAPL'] })
   await drain()
   display.showList({ panel, items: [] })
   await drain()
@@ -126,4 +126,13 @@ test('NAV refresh updates the heading without rebuilding the focused list', asyn
   assert.equal(layouts.length, 1)
   assert.deepEqual(images, [])
   assert.deepEqual(updates.map(item => item.content), ['$126,000'])
+})
+
+test('one double tap delivered through list and system events only goes back once', async t => {
+  const { host, actions, images } = setup(t)
+  await drain()
+  host.emit({ listEvent: { eventType: Event.DOUBLE_CLICK_EVENT } })
+  host.emit({ sysEvent: { eventType: Event.DOUBLE_CLICK_EVENT } })
+  assert.deepEqual(actions, ['back'])
+  assert.deepEqual(images, [])
 })

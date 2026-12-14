@@ -236,10 +236,10 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
     const stats: MenuPage = {
       items: [],
       panel: {
-        label: (current.coverage ? 'Est. ' : 'Portfolio ') + (Math.min(page, pages - 1) + 1) + '/' + pages,
+        label: (current.coverage ? 'Est.' : 'Portfolio') + (pages > 1 ? ' ' + (Math.min(page, pages - 1) + 1) + '/' + pages : ''),
         title: current.currency + '    ' + (current.coverage ? current.coverage.count + '/' + current.holdings.length + ' priced' : current.holdings.length + ' positions'),
         rows: metrics(current).slice(page * 6, page * 6 + 6).map(item => [item[0], format(item)]),
-        footer: current.period + '   ·   Tap for menu'
+        footer: current.period + (current.holdings.length || pages > 1 ? '   ·   Swipe to browse' : '   ·   Tap for Home')
       }
     }
     render(frame(current, page), status, stats)

@@ -3,21 +3,21 @@ import type { MenuPage } from './menu.ts'
 
 export function listLayout({ panel, items }: MenuPage) {
   const textObject: TextContainerProperty[] = []
-  function text(content: string, x: number, y: number, width: number, color = 4, height = 32, boxed = false) {
+  function text(content: string, x: number, y: number, width: number, color = 4, height = 32) {
     const id = textObject.length + 1
     textObject.push(new TextContainerProperty({
       containerID: id, containerName: 'info' + id, zOrderIndex: id, content,
       xPosition: x, yPosition: y, width, height, textColor: color,
-      isEventCapture: !items.length && id === 1 ? 1 : 0,
-      ...(boxed ? { borderWidth: 1, borderColor: 6, borderRadius: 9, paddingLength: 8 } : {})
+      isEventCapture: !items.length && id === 1 ? 1 : 0
     }))
   }
   const listObject: ListContainerProperty[] = []
   if (!items.length) {
     // A non-scrolling header captures gestures. Each metric occupies its own cell.
     text(panel.label.toUpperCase() + '    /    ' + panel.title, 16, 8, 544)
+    const [top, spacing] = panel.rows.length > 4 ? [48, 66] : [62, 86]
     panel.rows.slice(0, 6).forEach(([key, value], i) => {
-      text(key + '\n' + value, 16 + i % 2 * 280, 48 + Math.floor(i / 2) * 66, 268, 4, 60)
+      text(key + '\n' + value, 16 + i % 2 * 280, top + Math.floor(i / 2) * spacing, 268, 4, 60)
     })
     text(panel.footer || 'Tap for menu', 16, 250, 544, 3)
   } else {
@@ -26,9 +26,9 @@ export function listLayout({ panel, items }: MenuPage) {
       text(panel.label.toUpperCase() + '    /    ' + panel.title, 16, 6, 544)
     } else {
       text(panel.label.toUpperCase(), 18, 22, 254, 3)
-      text(panel.title, 16, 65, 252, 4, 50, true)
+      text(panel.title, 18, 64, 254, 4, 50)
       panel.rows.forEach(([key, value], i) => {
-        const y = 148 + i * 40
+        const y = 140 + i * 40
         text(key, 18, y, value ? 112 : 250, value ? 3 : 4)
         if (value) text(value, 132, y, 148)
       })

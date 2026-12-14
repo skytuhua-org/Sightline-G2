@@ -121,6 +121,11 @@ export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElemen
       show(message('Market overview', 'Loading prices…'))
       void load(symbols)
     },
+    nextQuote(direction: 1 | -1) {
+      if (rows.length < 2) return
+      index = (index + direction + rows.length) % rows.length
+      open(rows[index].symbol)
+    },
     gesture(action: 1 | -1 | 'tap') {
       if (!rows.length) return
       if (action === 'tap') return open(rows[index].symbol)

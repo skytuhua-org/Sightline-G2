@@ -152,12 +152,13 @@ export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) =
       more.onclick = () => select(data!.rows.length)
       list.append(more)
     }
+    const dates = new Set(data.rows.map(row => row.date))
     const choices: Choice[] = data.rows.map((row, i) => [
-      row.holding.symbol + '    ' + change.format(row.percent) + '%    ' + dollars.format(row.close) + '    ' + row.date,
+      row.holding.symbol + '    ' + change.format(row.percent) + '%    ' + '$' + row.close.toFixed(row.close >= 10 ? 2 : 5) + (dates.size > 1 ? '    ' + row.date : ''),
       () => select(i)
     ])
     if (data.more) choices.push(['Check more holdings', () => select(data!.rows.length)])
-    if (choices.length) showRows('Since ' + data.since + (data.note ? ' · Partial' : ''), choices)
+    if (choices.length) showRows((dates.size === 1 ? data.since + ' to ' + data.rows[0].date : 'Since ' + data.since) + (data.note ? ' · Partial' : ''), choices)
     else show(message('Movers', data.note))
   }
 
@@ -203,6 +204,10 @@ export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) =
         data = undefined
         index = 0
       }
+    },
+    nextQuote(direction: 1 | -1) {
+      if (!data || data.rows.length < 2) return
+      select((index + direction + data.rows.length) % data.rows.length)
     },
     gesture(action: 'tap' | 1 | -1) {
       if (request) return

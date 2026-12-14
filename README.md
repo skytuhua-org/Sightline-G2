@@ -12,7 +12,16 @@ Sightline runs on your phone in Even Hub and displays US stocks, crypto and IBKR
 | --- | --- |
 | ![Native holdings list](docs/g2-holdings.png) | ![Native quote and average cost](docs/g2-quote.png) |
 
-Even Hub simulator captures with sample data. Swipe to move the outline and tap to choose. The left side shows the current setting until you confirm a new one. Double tap to go back one level. From Home, double tap or choose **Exit…** to open the exit prompt.
+Even Hub simulator captures use sample data. Home shows the destinations available with your current report and favorites.
+
+| Gesture | On G2 |
+| --- | --- |
+| Swipe | Move through a list. On a quote, browse the next or previous symbol in that group. |
+| Tap | Select a row or open options for the current quote or chart. |
+| Double tap | Go back one step. A chart returns to its quote. At Home, exit immediately. |
+| Hold | Jump to Home from a list, quote, chart, or snapshot. |
+
+To compare positions, open **Holdings**, tap a symbol and swipe through the other supported holdings. Double tap to return to the list. **Movers**, **Favorites** and **Overview** each keep their own browsing order. Tap or double tap to dismiss a price alert.
 
 ## Use just your iPhone and G2
 
@@ -20,9 +29,9 @@ For a phone-only IBKR snapshot without a manual CSV upload, see [Set up Sync fro
 
 1. Pair G2 in Even Realities 2.2.10 or later. Upload **Sightline.ehpk** in the [Even Hub portal](https://hub.evenrealities.com/login). If the portal assigns a different package ID, update app.json and rebuild using the Develop instructions below.
 2. For a private build use **Even Hub → Me → Apps → Private builds → Install** and launch from the phone. For the glasses menu, promote the build from Private to Beta in Builds. Add your Even account under Testing group, accept the email invite, check that your status is Active, then install under Beta tester. [Beta instructions](https://hub.evenrealities.com/docs/test/beta-testing)
-3. Under **Charts → US stocks**, enter a ticker like NVDA and tap the search icon. G2 opens a text quote by default. Swipe to change symbols and tap for the chart menu. Select **Show full chart** for a graphical chart or **Show fast quote** to return to text. Swipe through the options and tap to select. Choose **Zoom** for 6, 12, 24 (default), 36 or 48 bars. Fewer bars give you wider candles. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.
+3. On G2, select **Quotes & charts** to browse symbols. Tap a quote to change the interval, add or remove a favorite, switch between stocks and crypto, or choose **Show chart**. Tap the chart for interval, zoom, indicator, style and applicable cost basis controls. Choose **Zoom** for 6, 12, 24 (default), 36 or 48 bars. On your phone, **Charts → US stocks** lets you search for a specific ticker. Fewer bars give you wider candles. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.
 4. In IBKR Mobile, save an English single-account Activity Statement as CSV with NAV, Open Positions, Financial Instrument Information and the Realized & Unrealized Performance Summary. In Sightline choose **Portfolio → Import IBKR statement** or **Paste statement text**. The portfolio reflects the statement period. Import a newer statement to update it. When local storage is available, Sightline keeps the parsed snapshot on this device until you clear it. [IBKR Mobile statements](https://www.ibkrguides.com/iphone/statements.htm)
-5. Swipe from portfolio stats to browse the holdings list. Tap a highlighted holding to open its chart, then swipe to return. On your phone, tap a position to expand its details or tap **Chart** beside it. The public feed needs a recognizable US listing in USD. Opening a chart sends that ticker to the price provider.
+5. Swipe from portfolio stats to browse the holdings list. Tap a highlighted holding to open its quote, then double tap to return. On your phone, tap a position to expand its details or tap **Chart** beside it. The public feed needs a recognizable US listing in USD. Opening a chart sends that ticker to the price provider.
 
 ### Optional live US stock prices
 
@@ -34,11 +43,11 @@ The [free plan](https://finnhub.io/pricing) allows 60 HTTP calls per minute. One
 
 Quotes older than two minutes drop out of estimates, including during market closures. Daily P&L uses report quantity times the difference from previous close. Unrealized P&L adjusts reported unrealized gains by the change since the mark, or uses average cost when available. Estimated net liquidation adjusts statement NAV by changes in position value. Account estimates require a USD account and fresh prices for every position. Cash and realized P&L remain dated. New trades, transfers, fees, FX movements and corporate actions can invalidate these estimates. Sync a new report to update quantities and cost basis.
 
-**Overview** shows SPY, QQQ and up to two other eligible US stocks ranked by absolute position value in your imported statement. Each sparkline covers up to 20 trading days. Daily change compares the two latest daily closes. Swipe to select a row and tap for the chart. Double tap to return.
+**Overview** shows SPY, QQQ and up to two other eligible US stocks ranked by absolute position value in your imported statement. Each sparkline covers up to 20 trading days. Daily change compares the two latest daily closes. Swipe to select a row and tap for its quote. Double tap to return.
 
 **Favorites, movers, alerts, indicators and cost basis** work directly on iPhone and G2:
-- **Favorites** — Star a chart on iPhone or from the G2 chart menu, reorder them under **Overview**, and swipe through your saved list on G2.
-- **Portfolio movers** — Open **Movers since statement** from an imported portfolio or the G2 chart menu to rank eligible US stocks by unadjusted daily close change since the statement end date (ten holdings per batch, with a prompt to check more).
+- **Favorites** — Star a chart on iPhone or choose **Add favorite** from a G2 quote, reorder them under **Overview**, and swipe through your saved list on G2.
+- **Portfolio movers** — Open **Movers since statement** from an imported portfolio or **Home → Movers** on G2 to rank eligible US stocks by unadjusted daily close change since the statement end date (ten holdings per batch, with a prompt to check more).
 - **Price alerts** — Tap the bell icon on any US stock or crypto chart to save up to five one-shot targets locally. Alerts check once per minute while Sightline is visible and display a notification on iPhone and G2.
 - **Chart indicators** — Choose **SMA 20**, **RSI 14**, or **Volume** (one at a time) from the phone picker or G2 chart menu.
 - **Cost basis line** — Holding charts display a dashed **Avg** line at your per-share average cost when the holding and chart currency match. Toggle it on the phone or in the G2 chart menu.
@@ -55,13 +64,13 @@ Use Node 24. Run `npm ci`, `npm run package`, then `npm test`. The package scrip
 
 ### Testing the phone app
 
-After building, serve the static files with `python3 -m http.server 5201 --bind 127.0.0.1 -d dist`. With Playwright and Chromium available, run `node tests/phone.browser.cjs`, `node tests/flex.browser.cjs` and `node tests/live.browser.cjs`. Set `CHROMIUM` to a local browser executable if needed. These checks use synthetic prices and reports. No brokerage credentials or market data keys are required.
+After building, serve the static files with `python3 -m http.server 5201 --bind 127.0.0.1 -d dist`. With Playwright and Chromium available, run `node tests/navigation.browser.cjs`, `node tests/phone.browser.cjs`, `node tests/flex.browser.cjs` and `node tests/live.browser.cjs`. Set `CHROMIUM` to a local browser executable if needed. These checks use synthetic prices and reports. No brokerage credentials or market data keys are required.
 
 ### Checking the glasses display
 
 G2 handles list focus and scrolling locally. Menus, portfolio stats, holdings, movers, market overview, quotes, errors and price alerts use native lists and text. Identical pages are skipped, and a changed heading or value can update in place. Opening a market starts in quote mode. Full charts and snapshots use four image containers and skip unchanged tiles while displayed.
 
-For a device check, navigate **Home → Charts**, tap the quote, then choose **Zoom**. Swipe past the active value and back, select **12 bars**, then reopen Zoom to check the applied value. Double tap back through the menus. Check that a portfolio refresh preserves focus when the list stays the same, and that reconnecting restores the display. The simulator can verify layout and bridge call counts, but Bluetooth latency requires a paired G2.
+For a device check, navigate **Home → Quotes & charts**, tap the quote, choose **Show chart**, then tap the chart and choose **Zoom**. Swipe past the active value and back, select **12 bars**, then reopen Zoom to check the applied value. Double tap back through the menus. Check that a portfolio refresh preserves focus when the list stays the same, and that reconnecting restores the display. The simulator can verify layout and bridge call counts, but Bluetooth latency requires a paired G2.
 
 TradingView Lightweight Charts™  
 Copyright (с) 2025 TradingView, Inc. https://www.tradingview.com/

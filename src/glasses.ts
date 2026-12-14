@@ -219,6 +219,8 @@ export function glasses(
           gesture({ select: event.listEvent.currentSelectItemIndex ?? 0 })
         } else if (type === Event.DOUBLE_CLICK_EVENT) {
           emitBack()
+        } else if (type === Event.LONG_PRESS_EVENT) {
+          gesture('hold')
         }
         return
       }

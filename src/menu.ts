@@ -27,8 +27,8 @@ function money(value: number, signed = false, compact = true) {
 
 export function portfolioPanel(data?: Portfolio): Panel {
   if (!data) return {
-    label: 'Sightline', title: 'Portfolio',
-    rows: [['No account loaded', ''], ['Sync or import', ''], ['on your phone', '']]
+    label: 'Sightline', title: 'No portfolio',
+    rows: [['Sync or import', ''], ['on your phone', '']]
   }
   const prefix = data.currency === 'USD' ? '$' : data.currency + ' '
   const rows: MenuRow[] = []
@@ -57,6 +57,7 @@ export function glassMenu(show: (page: MenuPage) => void) {
   let choices: Choice[] = []
   let panel: Panel
   let goBack: () => void
+  let pageOffset = 0
 
   function draw() {
     show({ panel, items: choices.map(([label]) => label) })
@@ -69,23 +70,26 @@ export function glassMenu(show: (page: MenuPage) => void) {
     choice[1]()
   }
 
-  function open(heading: Panel, options: Choice[], back: () => void, backLabel = 'Back', offset = 0) {
-    // Keep both navigation actions reachable under Even's 20-item limit.
-    const more = options.length - offset > 19
-    const end = more ? offset + 18 : options.length
+  function open(heading: Panel, options: Choice[], back: () => void, offset = 0) {
+    // Double tap goes back. Reserve list rows only for paging.
+    // A favorite may have been removed while viewing the last page.
+    if (offset >= options.length) offset = Math.max(0, offset - 19)
+    pageOffset = offset
+    const more = options.length - offset > 20
+    const end = more ? offset + 19 : options.length
     panel = heading
     if (more || offset) {
       const range = (offset + 1) + '–' + end + ' / ' + options.length
       panel = heading.wide ? { ...heading, title: range } : { ...heading, rows: [['Showing', range], ...heading.rows.slice(1)] }
     }
-    goBack = offset ? () => open(heading, options, back, backLabel, offset - 18) : back
+    goBack = offset ? () => open(heading, options, back, offset - 19) : back
     choices = options.slice(offset, end)
-    if (more) choices.push(['More…', () => open(heading, options, back, backLabel, end)])
-    if (backLabel || offset) choices.push([offset ? 'Previous' : backLabel, goBack])
+    if (more) choices.push(['More…', () => open(heading, options, back, end)])
     draw()
   }
 
   return {
+    get offset() { return pageOffset },
     get active() { return choices.length > 0 },
     hasBackAction(back: () => void) { return choices.length > 0 && goBack === back },
     open, select,

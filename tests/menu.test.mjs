@@ -11,7 +11,7 @@ test('double tap returns one level, system swipe and tap execute the visible fir
   const changed = t.mock.fn()
   const closed = t.mock.fn()
   const zoom = () => menu.open(panel, [['12 bars', changed], ['24 bars', changed]], root)
-  const root = () => menu.open({ ...panel, label: 'Chart' }, [['Zoom', zoom]], closed)
+  const root = () => menu.open({ ...panel, label: 'Chart' }, [['Zoom', zoom], ['Interval', changed]], closed)
   root()
   menu.navigate('tap')
   menu.back()
@@ -19,23 +19,26 @@ test('double tap returns one level, system swipe and tap execute the visible fir
   assert.equal(changed.mock.callCount(), 0)
   assert.equal(closed.mock.callCount(), 0)
   menu.navigate(-1)
-  assert.equal(pages.at(-1).items[0], 'Back')
+  assert.deepEqual(pages.at(-1).items, ['Interval', 'Zoom'])
   menu.navigate('tap')
+  assert.equal(changed.mock.callCount(), 1)
+  root()
+  menu.back()
   assert.equal(menu.active, false)
   assert.equal(closed.mock.callCount(), 1)
 })
 
-test('native selection uses the original index even with an active marker', () => {
+test('native selection uses the original index without extra navigation rows', () => {
   const pages = []
   const picked = []
   const menu = glassMenu(page => pages.push(page))
   menu.open(panel, [
-    ['6 bars · Ultra close', () => picked.push(6)],
-    ['12 bars · Close', () => picked.push(12)],
-    ['24 bars · Active', () => picked.push(24)]
+    ['6 bars', () => picked.push(6)],
+    ['12 bars', () => picked.push(12)],
+    ['24 bars', () => picked.push(24)]
   ], () => picked.push('back'))
   assert.deepEqual(pages, [{
-    panel, items: ['6 bars · Ultra close', '12 bars · Close', '24 bars · Active', 'Back']
+    panel, items: ['6 bars', '12 bars', '24 bars']
   }])
   menu.select(20)
   menu.select(1)
@@ -49,15 +52,15 @@ test('large menus preserve navigation and callback indices beyond the SDK limit'
   const menu = glassMenu(value => page = value)
   menu.open(panel, Array.from({ length: 40 }, (_, i) => ['Stock ' + i, () => picked = i]), () => {})
   assert.equal(page.items.length, 20)
-  assert.deepEqual(page.items.slice(-2), ['More…', 'Back'])
-  menu.select(18)
-  assert.deepEqual(page.items.slice(-2), ['More…', 'Previous'])
-  menu.select(18)
-  assert.equal(page.items[0], 'Stock 36')
+  assert.deepEqual(page.items.slice(-2), ['Stock 18', 'More…'])
+  menu.select(19)
+  assert.deepEqual(page.items.slice(-2), ['Stock 37', 'More…'])
+  menu.select(19)
+  assert.equal(page.items[0], 'Stock 38')
   menu.back()
-  assert.equal(page.items[0], 'Stock 18')
+  assert.equal(page.items[0], 'Stock 19')
   menu.select(17)
-  assert.equal(picked, 35)
+  assert.equal(picked, 36)
 })
 
 test('portfolio separates a signed change from cash and supports missing data', () => {
@@ -69,7 +72,7 @@ test('portfolio separates a signed change from cash and supports missing data', 
   const statement = portfolioPanel({ ...data, currency: 'EUR', daily: null, realized: 0, cash: 12345678 })
   assert.deepEqual(statement.rows[1], ['Realized', '0'])
   assert.deepEqual(statement.rows[2], ['Cash', 'EUR 12.35M'])
-  assert.match(portfolioPanel().rows[1][0], /Sync/)
+  assert.match(portfolioPanel().rows[0][0], /Sync/)
 })
 
 test('native menus, wide lists and grids fit G2 geometry, stacking and event limits', () => {
@@ -97,4 +100,15 @@ test('a holding without a chart stays on the same page without rebuilding', () =
   menu.select(0)
   assert.equal(menu.active, true)
   assert.equal(pages.length, 1)
+})
+
+test('twenty choices fit on one page and reopening the last page handles a removed favorite', () => {
+  let page
+  const menu = glassMenu(value => page = value)
+  const choices = Array.from({ length: 20 }, (_, i) => ['Stock ' + i, () => {}])
+  menu.open(panel, choices, () => {})
+  assert.equal(page.items.at(-1), 'Stock 19')
+  menu.open(panel, choices.slice(0, 19), () => {}, 19)
+  assert.equal(menu.offset, 0)
+  assert.equal(page.items[0], 'Stock 0')
 })
