@@ -177,6 +177,7 @@ async function check() {
     assert.deepEqual(await page.evaluate(() => [window.encodes, window.tiles, window.exits]), [0, 0, []])
     await choose('Confirm exit')
     assert.deepEqual(await page.evaluate(() => window.exits), [0])
+    await require('./back-paths.cjs')({ page, items, choose, back, send })
     assert.deepEqual(errors, [])
     console.log('G2 list returns, legacy data, stock-only charts, native navigation and confirmed exit passed.')
   } finally { await browser.close() }

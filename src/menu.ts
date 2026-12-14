@@ -91,7 +91,6 @@ export function glassMenu(show: (page: MenuPage) => void) {
   return {
     get offset() { return pageOffset },
     get active() { return choices.length > 0 },
-    hasBackAction(back: () => void) { return choices.length > 0 && goBack === back },
     open, select,
     close() { choices = [] },
     back() {

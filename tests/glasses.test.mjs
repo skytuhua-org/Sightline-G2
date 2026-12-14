@@ -136,3 +136,22 @@ test('one double tap delivered through list and system events only goes back onc
   assert.deepEqual(actions, ['back'])
   assert.deepEqual(images, [])
 })
+
+test('foreground and reconnect redraw the current menu without sending navigation gestures', async t => {
+  const { host, actions, layouts, images, display } = setup(t)
+  await drain()
+  const picker = { panel: { label: 'Zoom', title: '12 bars', rows: [] }, items: ['6 bars', '12 bars'] }
+  display.showList(picker)
+  await drain()
+  host.emit({ sysEvent: { eventType: Event.FOREGROUND_EXIT_EVENT } })
+  host.emit({ sysEvent: { eventType: Event.FOREGROUND_ENTER_EVENT } })
+  await drain()
+  assert.deepEqual(layouts.at(-1).listObject[0].itemContainer.itemName, picker.items)
+  host.status({ connectType: DeviceConnectType.Disconnected })
+  host.status({ connectType: DeviceConnectType.Connected })
+  await drain()
+  assert.equal(layouts.length, 4)
+  assert.deepEqual(layouts.at(-1).listObject[0].itemContainer.itemName, picker.items)
+  assert.deepEqual(actions, ['cancel', 'cancel'])
+  assert.deepEqual(images, [])
+})

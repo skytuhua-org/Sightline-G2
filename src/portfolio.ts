@@ -61,42 +61,6 @@ function frame(data: Portfolio, page: number) {
   ctx.fillStyle = 'black'
   ctx.fillRect(0, 0, 576, 288)
   const statsPages = statsPageCount(data)
-  if (page >= statsPages) {
-    const holdingIndex = page - statsPages
-    const start = Math.floor(holdingIndex / 4) * 4
-    ctx.font = 'bold 22px sans-serif'
-    ctx.fillStyle = 'white'
-    ctx.fillText('Portfolio charts', 9, 26)
-    ctx.textAlign = 'right'
-    ctx.fillText('Value', 355, 26)
-    ctx.fillText('Unrealized P&L', 566, 26)
-    data.holdings.slice(start, start + 4).forEach((row, index) => {
-      const selected = holdingIndex === start + index
-      const y = 37 + index * 53
-      if (selected) {
-        ctx.fillStyle = 'white'
-        ctx.fillRect(1, y, 574, 51)
-      }
-      ctx.fillStyle = selected ? 'black' : 'white'
-      ctx.textAlign = 'left'
-      ctx.font = 'bold 24px sans-serif'
-      ctx.fillText(row.symbol, 10, y + 22, 165)
-      ctx.font = '18px sans-serif'
-      ctx.fillText(format(['Quantity', row.quantity]) + ' · ' + row.currency, 10, y + 44, 165)
-      ctx.textAlign = 'right'
-      ctx.font = 'bold 25px sans-serif'
-      ctx.fillText(format(['Value', row.value]), 355, y + 34, 168)
-      ctx.fillText(format(['Unrealized', row.unrealized, true]), 566, y + 34, 200)
-    })
-    ctx.fillStyle = 'white'
-    ctx.font = '20px sans-serif'
-    ctx.textAlign = 'left'
-    ctx.fillText((holdingIndex + 1) + ' / ' + data.holdings.length, 10, 277)
-    ctx.textAlign = 'right'
-    const hint = hasUSChart(data.holdings[holdingIndex]) ? 'Tap for chart' : 'No chart'
-    ctx.fillText(hint, 566, 277)
-    return ctx.canvas
-  }
   const all = metrics(data)
   const items = all.slice(page * 6, page * 6 + 6)
   ctx.fillStyle = 'white'
@@ -246,15 +210,8 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
   }
 
   function show(data: Portfolio) {
-    const oldStats = current ? statsPageCount(current) : 1
-    const previous = current && page >= oldStats ? current.holdings[page - oldStats] : undefined
     current = data
-    const statsPages = statsPageCount(data)
-    if (previous) {
-      const idx = data.holdings.findIndex(row => row.symbol === previous.symbol &&
-        row.assetClass === previous.assetClass && row.currency === previous.currency)
-      page = idx >= 0 ? statsPages + idx : 0
-    } else page = Math.min(page, statsPages + data.holdings.length - 1)
+    page = Math.min(page, statsPageCount(data) - 1)
     note.textContent = data.currency + ' · Statement · ' + data.period
     el('importHelp').hidden = true
     el('balances').replaceChildren(...metrics(data).map(cell))
@@ -296,7 +253,6 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
       action.setAttribute('aria-label', action.textContent + ' for ' + row.symbol)
       action.disabled = !hasUSChart(row)
       action.onclick = () => {
-        page = statsPageCount(data) + index
         open({ holding: row })
       }
       section.append(details, action)
@@ -381,30 +337,14 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
     stop,
     get current() { return current ?? statement },
     get statement() { return statement },
-    get overview() { return !current || page < statsPageCount(current) },
-    reset() { page = 0; draw() },
-    openHoldings() {
-      if (!current?.holdings.length) {
-        page = 0
-        if (!current) render(message('No portfolio charts yet', 'Sync on iPhone · Tap for menu'), 'Waiting for portfolio')
-        else draw()
-        return
-      }
-      page = statsPageCount(current)
-      draw()
-    },
     start() { active = true; refresh() },
     gesture(action: 'tap' | number) {
-      if (!current) return
-      const statsPages = statsPageCount(current)
-      const count = statsPages + current.holdings.length
-      if (count <= 0) return
-      const holding = page >= statsPages ? current.holdings[page - statsPages] : undefined
-      if (action === 'tap') {
-        if (holding && hasUSChart(holding)) open({ holding })
-        return
-      }
-      page = (page + action + count) % count
+      if (!current || action === 'tap') return
+      const count = statsPageCount(current)
+      const next = page + action
+      // A list is a separate screen. Leave the previous stats page intact.
+      if (current.holdings.length && (next < 0 || next >= count)) return 'holdings'
+      page = (next + count) % count
       draw()
     }
   }

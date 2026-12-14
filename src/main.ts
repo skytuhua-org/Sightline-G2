@@ -15,6 +15,7 @@ import { glasses } from './glasses.ts'
 import { glassMenu, portfolioPanel, type Choice, type MenuPage, type Panel } from './menu.ts'
 import { marketOverview } from './overview.ts'
 import { moversView } from './movers.ts'
+import { navigation } from './navigation.ts'
 import { findMarket } from './search.ts'
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -67,9 +68,7 @@ previewToggle.onclick = () => {
 
 let mode = 'market'
 let selected: Selection | undefined
-let fromOverview = false
-// Preserve the originating glasses list when a quote opens from Home.
-let quoteParent: (() => void) | undefined
+const nav = navigation()
 let interval = 2
 let style = 'candles'
 let request: AbortController | undefined
@@ -80,30 +79,37 @@ let lastSymbol: string | undefined
 let redraw: (() => void) | undefined
 type GlassView = HTMLCanvasElement | MenuPage
 let lastFrame: GlassView | undefined
-let graphical = false
 let glassesFrame: HTMLCanvasElement | undefined
 let glassesList: MenuPage | undefined
 let noticeTimer: number | undefined
 const notifications: PriceAlert[] = []
-const menu = glassMenu(showListOnGlasses)
+const menu = glassMenu(page => {
+  // More… and Back page locally. Keep the actual page even after a data refresh.
+  nav.offset = menu.offset
+  showListOnGlasses(page)
+})
 const favorites = createFavorites()
+function graphical() { return nav.contains('chart') }
+function standalone() { return !selected && !nav.contains('overview') && !nav.contains('favorites') }
+
 function currentMarket(): Favorite {
   return { provider: 'stock', symbol: symbol.value }
 }
 
-function openFavorite(item: Favorite, back: () => void = openFavorites) {
+function openFavorite(item: Favorite) {
   selected = undefined
-  fromOverview = false
   query.value = ''
   populateSymbols(item.symbol)
   setMode('market')
-  quoteParent = back
   window.scrollTo(0, 0)
 }
 
 favorites.mount(element('favorites'), element('favorite'),
   () => mode === 'market' ? currentMarket() : undefined,
-  openFavorite)
+  item => {
+    nav.reset('home', 'favorites', 'quote')
+    openFavorite(item)
+  })
 
 function showOnGlasses(frame: GlassView) {
   if ('panel' in frame) return showListOnGlasses(frame)
@@ -177,7 +183,7 @@ const output = glasses((status, ready) => {
     return
   }
   if (action === 'hold') {
-    if (!menu.hasBackAction(returnToPortfolio)) openHomeMenu()
+    if (nav.screen !== 'home') openHomeMenu()
     return
   }
   if (action === 'release') return
@@ -187,19 +193,8 @@ const output = glasses((status, ready) => {
   }
   if (action === 'back') {
     if (menu.active) return menu.back()
-    if (mode === 'market' && graphical) {
-      graphical = false
-      return redrawChart()
-    }
-    if (mode === 'market' && quoteParent) return quoteParent()
-    if (mode === 'movers') return openHomeMenu()
-    if (mode === 'market' && fromOverview) return setMode('overview')
-    if (mode === 'market' && selected) return setMode(selected.fromMovers ? 'movers' : 'portfolio')
-    if (mode === 'portfolio') {
-      if (!dashboard.overview) return dashboard.reset()
-      return confirmExit(returnToView)
-    }
-    return openHomeMenu()
+    if (nav.screen === 'portfolio') return confirmExit()
+    return goBack()
   }
   if (menu.active) return menu.navigate(action)
   if (mode === 'image' && action === 'tap') return openHomeMenu()
@@ -207,12 +202,21 @@ const output = glasses((status, ready) => {
   if (mode === 'movers') return movers.gesture(action)
   if (mode !== 'market' && mode !== 'portfolio') return
   query.value = ''
-  if (action === 'tap' && mode === 'portfolio' && dashboard.overview) return openHomeMenu()
-  if (action === 'tap' && mode === 'market') return openMenu()
-  if (mode === 'portfolio') return dashboard.gesture(action)
+  if (action === 'tap' && mode === 'portfolio') return openHomeMenu()
+  if (action === 'tap' && mode === 'market') {
+    nav.push('options')
+    return openMenu()
+  }
+  if (mode === 'portfolio') {
+    if (dashboard.gesture(action) === 'holdings') {
+      nav.push('holdings')
+      openHoldings()
+    }
+    return
+  }
   if (action === 'tap') return
   // Keep the list's order, even after the phone has switched to chart mode.
-  if (fromOverview) return overview.nextQuote(action)
+  if (nav.contains('overview')) return overview.nextQuote(action)
   if (selected?.fromMovers) return movers.nextQuote(action)
   if (selected) {
     const holdings = dashboard.statement?.holdings.filter(hasUSChart) ?? []
@@ -220,20 +224,15 @@ const output = glasses((status, ready) => {
     const symbol = selected.holding.symbol
     const index = holdings.findIndex(row => row.symbol === symbol)
     const holding = holdings[(index + action + holdings.length) % holdings.length]
-    const parent = quoteParent
     openHolding({ holding })
-    quoteParent = parent
     return
   }
-  if (quoteParent) {
+  if (nav.contains('favorites')) {
     const next = favorites.next(currentMarket(), action)
-    if (!next) return openHomeMenu()
-    if (next.symbol !== symbol.value) {
-      openFavorite(next, quoteParent)
-    }
+    if (!next) return goBack()
+    if (next.symbol !== symbol.value) openFavorite(next)
     return
   }
-  graphical = false
   symbol.selectedIndex = (symbol.selectedIndex + action + symbol.length) % symbol.length
   selectMarket()
 })
@@ -243,14 +242,15 @@ function returnToView() {
 }
 
 function resumeMarket() {
+  nav.reset('home', 'quote')
   selected = undefined
-  fromOverview = false
   populateSymbols(lastSymbol)
   setMode('market')
 }
 
 function chooseSetting(label: string, value: string, choices: Choice[]) {
-  menu.open({ label, title: value, rows: [[symbol.value, ''], ['Double tap to go back', '']] }, choices, openMenu)
+  nav.push('setting')
+  menu.open({ label, title: value, rows: [[symbol.value, ''], ['Double tap to go back', '']] }, choices, goBack)
 }
 
 function chooseInterval() {
@@ -286,6 +286,7 @@ function changeIndicator(value: Indicator) {
 }
 
 function redrawChart() {
+  nav.dismissOptions()
   menu.close()
   if (redraw) {
     saveChart()
@@ -295,36 +296,49 @@ function redrawChart() {
 }
 
 function saveChart() {
-  if (selected || fromOverview) return
+  if (!standalone()) return
   try {
     localStorage.setItem('lastChart', JSON.stringify({ provider: 'stock', market: symbol.value, minutes: intervals[interval], style, visibleBars, indicator }))
   } catch {}
 }
 
-function returnToPortfolio() {
-  // Re-entering the active dashboard would cancel a pending Flex sync.
-  if (mode === 'portfolio' && !dashboard.statement) return returnToView()
-  dashboard.reset()
-  if (mode !== 'portfolio') setMode('portfolio')
+function goBack(): void {
+  const leaving = nav.screen
+  switch (nav.back()) {
+    case 'portfolio':
+      if (mode !== 'portfolio') return setMode('portfolio')
+      return returnToView()
+    case 'home': return showHome()
+    case 'holdings':
+      if (mode !== 'portfolio') setMode('portfolio')
+      return openHoldings(nav.offset)
+    case 'favorites':
+      if (mode !== 'portfolio') setMode('portfolio')
+      return openFavorites(nav.offset)
+    case 'overview': return setMode('overview')
+    case 'movers': return setMode('movers')
+    case 'options': return openMenu()
+    case 'quote':
+      if (leaving === 'chart') return redrawChart()
+      return returnToView()
+    case 'chart': return returnToView()
+  }
 }
 
-function confirmExit(cancel: () => void) {
+function confirmExit() {
+  nav.push('exit')
   menu.open({ label: 'Sightline', title: 'Exit app?', rows: [] }, [
-    ['Cancel', cancel],
+    ['Cancel', goBack],
     ['Confirm exit', async () => {
       const closed = await output.bridge?.shutDownPageContainer(0).catch(() => false)
-      if (!closed && !menu.active) cancel()
+      if (!closed && nav.screen === 'exit') goBack()
     }]
-  ], () => cancel())
+  ], goBack)
 }
 
-function openHoldings(back: () => void = openHomeMenu, offset = 0) {
+function openHoldings(offset = 0) {
   const data = dashboard.current
-  if (!data?.holdings.length) {
-    setMode('portfolio')
-    dashboard.openHoldings()
-    return
-  }
+  if (!data?.holdings.length) return goBack()
   const options: Choice[] = data.holdings.map(holding => {
     const pnl = holding.unrealized?.toLocaleString('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 2 }) ?? '—'
     const value = holding.value?.toLocaleString('en-US', { maximumFractionDigits: 2 }) ?? '—'
@@ -333,60 +347,59 @@ function openHoldings(back: () => void = openHomeMenu, offset = 0) {
     const label = holding.symbol + '    ' + tag + currency + value + '    ' + pnl
     if (!hasUSChart(holding)) return [label + ' (no quote)', null]
     return [label, () => {
-      const page = menu.offset
+      nav.push('quote')
       openHolding({ holding })
-      quoteParent = () => {
-        setMode('portfolio')
-        openHoldings(back, page)
-      }
     }]
   })
   menu.open({
     label: 'Holdings', title: data.coverage ? 'Est. value / Unrealized P&L' : 'Value / Unrealized P&L', rows: [], wide: true
-  }, options, back, offset)
+  }, options, goBack, offset)
 }
 
 function openFavorites(offset = 0) {
-  if (!favorites.items.length) return openHomeMenu()
+  if (!favorites.items.length) return goBack()
   menu.open({ label: 'Favorites', title: 'Tap for quote', rows: [], wide: true },
     favorites.items.map(item => [
       item.symbol,
       () => {
-        const page = menu.offset
-        openFavorite(item, () => openFavorites(page))
+        nav.push('quote')
+        openFavorite(item)
       }
-    ]), openHomeMenu, offset)
+    ]), goBack, offset)
 }
 
 function openHomeMenu() {
-  if (enabled() && mode !== 'portfolio') {
-    setMode('portfolio')
-    menu.close()
-    dashboard.reset()
-  }
+  // Hold is a shortcut. Back from Home always returns to portfolio stats.
+  nav.reset('home')
+  showHome()
+}
+
+function showHome() {
+  if (mode !== 'portfolio') setMode('portfolio')
   const options: Choice[] = []
   const data = dashboard.current
   if (data) {
-    if (data.holdings.length) options.push(['Holdings', openHoldings])
-    if (data.holdings.some(hasUSChart)) options.push(['Movers', () => setMode('movers')])
+    if (data.holdings.length) options.push(['Holdings', () => { nav.push('holdings'); openHoldings() }])
+    if (data.holdings.some(hasUSChart)) options.push(['Movers', () => { nav.push('movers'); setMode('movers') }])
   }
-  if (favorites.items.length) options.push(['Favorites', openFavorites])
-  options.push(['Overview', () => setMode('overview')], ['Quotes & charts', resumeMarket])
-  options.push(['Exit…', () => confirmExit(openHomeMenu)])
-  menu.open(portfolioPanel(data), options, returnToPortfolio)
+  if (favorites.items.length) options.push(['Favorites', () => { nav.push('favorites'); openFavorites() }])
+  options.push(['Overview', () => { nav.push('overview'); setMode('overview') }], ['Quotes & charts', resumeMarket])
+  options.push(['Exit…', confirmExit])
+  menu.open(portfolioPanel(data), options, goBack)
 }
 
 function openMenu() {
   const options: Choice[] = []
   if (!redraw) options.push(['Retry', selectMarket])
-  else if (!graphical) {
+  else if (!graphical()) {
     options.push(['Show chart', () => {
-      graphical = true
+      nav.dismissOptions()
+      nav.push('chart')
       redrawChart()
     }])
   }
   options.push(['Interval', chooseInterval])
-  if (graphical && redraw) {
+  if (graphical() && redraw) {
     options.push(['Zoom', chooseZoom])
     options.push(['Indicator', () => {
       const choices: Choice[] = indicators.map(key => [indicatorNames[key], () => changeIndicator(key)])
@@ -400,20 +413,22 @@ function openMenu() {
     const current = currentMarket()
     if (!element('favorite').hidden) {
       options.push([favorites.has(current) ? 'Remove favorite' : 'Add favorite', () => {
+        nav.dismissOptions()
         favorites.toggle(current)
         returnToView()
       }])
     }
   }
   const rows: Panel['rows'] = [['Interval', labels[interval]]]
-  if (graphical) rows.push(['Zoom', visibleBars + ' bars'], ['Indicator', indicatorNames[indicator]])
+  if (graphical()) rows.push(['Zoom', visibleBars + ' bars'], ['Indicator', indicatorNames[indicator]])
   else rows.push(['Hold for Home', ''])
-  menu.open({ label: graphical ? 'Chart' : 'Quote', title: symbol.value, rows }, options, returnToView)
+  menu.open({ label: graphical() ? 'Chart' : 'Quote', title: symbol.value, rows }, options, goBack)
 }
 
 function search(text: string) {
   query.value = text
   if (/^(show (my )?)?portfolio[.!]?$/i.test(text.trim())) {
+    nav.reset()
     setMode('portfolio')
     return
   }
@@ -424,25 +439,23 @@ function search(text: string) {
     return
   }
   selected = undefined
-  fromOverview = false
+  nav.reset('home', 'quote')
   populateSymbols(match)
   setMode('market')
   window.scrollTo(0, 0)
 }
 
-function leaveOverview() { openHomeMenu() }
 const overview = marketOverview(element('indices'), frame => render(frame, ''), ticker => {
-  fromOverview = true
+  if (nav.screen === 'overview') nav.push('quote')
   selected = undefined
   populateSymbols(ticker)
   setMode('market')
 }, choices => {
-  if (mode === 'overview' && (!menu.active || menu.hasBackAction(leaveOverview))) {
-    menu.open({ label: 'Overview', title: 'Close / Daily change', rows: [], wide: true }, choices, leaveOverview)
+  if (nav.screen === 'overview') {
+    menu.open({ label: 'Overview', title: 'Close / Daily change', rows: [], wide: true }, choices, goBack, nav.offset)
   }
 })
 function openHolding(selection: Selection) {
-  fromOverview = false
   selected = selection
   query.value = ''
   populateSymbols(chartSymbol(selection.holding.symbol))
@@ -450,20 +463,21 @@ function openHolding(selection: Selection) {
   window.scrollTo(0, 0)
 }
 const dashboard = portfolio((frame, status, stats) => {
-  if (stats && !dashboard.overview && !menu.active) {
-    openHoldings(dashboard.reset)
-  }
   render(frame, status, false, stats)
-}, openHolding, openHomeMenu)
+}, selection => {
+  nav.reset('home', 'holdings', 'quote')
+  openHolding(selection)
+}, openHomeMenu)
 const movers = moversView(element('moverList'), frame => render(frame, ''), holding => {
+  if (nav.screen === 'movers') nav.push('quote')
   openHolding({ holding, fromMovers: true })
 }, (title, choices) => {
-  if (mode === 'movers' && !menu.active) {
-    menu.open({ label: 'Movers', title, rows: [], wide: true }, choices, openHomeMenu)
+  if (nav.screen === 'movers') {
+    menu.open({ label: 'Movers', title, rows: [], wide: true }, choices, goBack, nav.offset)
   }
 })
-element('showMovers').onclick = () => setMode('movers')
-element('backPortfolio').onclick = () => setMode('portfolio')
+element('showMovers').onclick = () => { nav.reset('home', 'movers'); setMode('movers') }
+element('backPortfolio').onclick = () => { nav.reset(); setMode('portfolio') }
 element('lookup').onsubmit = event => {
   event.preventDefault()
   search(query.value)
@@ -480,8 +494,11 @@ function render(frame: HTMLCanvasElement | undefined, status: string, marketChar
   if (frame) preview(screen, frame)
   element('status').textContent = status
   lastFrame = native ?? frame
+  if (mode === 'portfolio' && nav.screen !== 'portfolio') {
+    if (nav.screen === 'home' && menu.active) showHome()
+    return
+  }
   if (lastFrame && !menu.active) showOnGlasses(lastFrame)
-  else if (mode === 'portfolio' && menu.hasBackAction(returnToPortfolio)) openHomeMenu()
 }
 
 function showBar(bar: Candle) {
@@ -507,8 +524,11 @@ function cancelMarket() {
   request?.abort()
 }
 
-function selectMarket() {
-  menu.close()
+function selectMarket(refreshOnly = false) {
+  if (!refreshOnly) {
+    nav.dismissOptions()
+    menu.close()
+  }
   showAlerts(false)
   redraw = undefined
   cancelMarket()
@@ -521,9 +541,7 @@ function selectMarket() {
   favorites.render()
   bell.hidden = false
   alerts.setSymbol(market)
-  if (!selected && !fromOverview) {
-    lastSymbol = market
-  }
+  if (standalone()) lastSymbol = market
   const period = intervals[interval]
   const label = labels[interval]
   const title = market + '  ' + label
@@ -535,7 +553,7 @@ function selectMarket() {
   openChart.href = 'https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(pair) + '&interval=' + (period === 1440 ? 'D' : period)
   error.textContent = ''
   // Fast responses can go straight to the quote without a loading-page rebuild.
-  const loading = message(title, graphical ? 'Loading chart…' : 'Loading quote…')
+  const loading = message(title, graphical() ? 'Loading chart…' : 'Loading quote…')
   lastFrame = loading
   const loadingTimer = window.setTimeout(() => {
     if (!controller.signal.aborted && lastFrame === loading) render(loading, '')
@@ -546,7 +564,7 @@ function selectMarket() {
   let latest: Price | undefined
   const banner = element('liveQuote')
   function displayQuote() {
-    if (graphical || !enabled()) return
+    if (graphical() || !enabled()) return
     if (!fresh(latest)) {
       if (history && lastFrame !== history) {
         lastFrame = history
@@ -593,7 +611,7 @@ function selectMarket() {
       const status = 'Fintable · Historical bars · May be delayed'
       redraw = () => {
         const basis = basisToggle.checked ? average : undefined
-        if (graphical) {
+        if (graphical()) {
           render(chartFrame(bars, market, label, style, visibleBars, holding?.currency, indicator, basis), status, true)
         } else {
           const { price, percent, precision } = quote(bars, holding?.currency)
@@ -628,7 +646,7 @@ function selectMarket() {
       clearTimeout(loadingTimer)
       clearTimeout(timeout)
       if (controller === request && mode === 'market') {
-        refresh = window.setTimeout(controller.signal.aborted ? selectMarket : load, 60_000)
+        refresh = window.setTimeout(controller.signal.aborted ? () => selectMarket(true) : load, 60_000)
       }
     }
   }
@@ -654,13 +672,8 @@ function setMode(value: string) {
   dashboard.stop()
   overview.stop()
   movers.stop(value === 'movers' || (value === 'market' && !!selected?.fromMovers))
-  if (value === 'portfolio') {
-    selected = undefined
-    fromOverview = false
-  }
-  quoteParent = undefined
+  if (value === 'portfolio') selected = undefined
   mode = value
-  graphical = false
   cancelMarket()
   error.textContent = ''
   for (const id of ['portfolio', 'market', 'image', 'overview', 'movers']) element(id).hidden = id !== mode
@@ -693,16 +706,19 @@ element('mode').querySelectorAll('button').forEach(button => {
   button.onclick = () => {
     if (mode !== button.value) {
       if (button.value === 'market') resumeMarket()
-      else setMode(button.value)
+      else {
+        if (button.value === 'overview') nav.reset('home', 'overview')
+        else if (button.value === 'image') nav.reset('home', 'snapshot')
+        else nav.reset()
+        setMode(button.value)
+      }
     }
     window.scrollTo(0, 0)
   }
 })
 symbol.onchange = () => {
-  quoteParent = undefined
-  graphical = false
+  nav.reset('home', 'quote')
   query.value = ''
-  fromOverview = false
   selected = undefined
   selectMarket()
 }
@@ -772,5 +788,9 @@ restoreMarket()
 setMode('portfolio')
 openHomeMenu()
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && ['portfolio', 'market', 'overview'].includes(mode)) setMode(mode)
+  if (document.hidden) return
+  // A foreground refresh must not replace the list, chart or menu being viewed.
+  if (mode === 'market') selectMarket(true)
+  if (mode === 'portfolio') dashboard.start()
+  if (mode === 'overview') overview.start(dashboard.statement?.holdings ?? [])
 })

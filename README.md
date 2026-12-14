@@ -23,6 +23,10 @@ Even Hub simulator captures use sample data. Home shows the destinations availab
 
 Tap portfolio stats to open Home. Choose **Exit…** to open the [exit prompt](docs/g2-exit.png). **Cancel** is selected first. Double tap or tap **Cancel** to go back. Only **Confirm exit** closes Sightline.
 
+Double tap retraces the screens you opened. For example, from **Favorites → MSFT → Show chart**, changing zoom and swiping to another stock keeps you in the chart. Double tap once for that stock’s quote and again for Favorites. If a picker is still open, double tap cancels it and returns to options. Applying a setting closes the picker and options together.
+
+Holdings remembers how you got there. Swiping in from portfolio stats returns you to the same stats page. Choosing Holdings from Home returns you to Home. Returning from a quote restores the list page you opened, even after a foreground refresh. If you remove the last favorite, Back skips the empty list.
+
 To compare positions, open **Holdings**, tap a symbol and swipe through the other supported holdings. Double tap to return to the list. **Movers**, **Favorites** and **Overview** each keep their own browsing order. Tap or double tap to dismiss a price alert.
 
 ## Use just your iPhone and G2
@@ -66,7 +70,7 @@ Use Node 24. Run `npm ci`, `npm run package`, then `npm test`. The package scrip
 
 ### Testing the phone app
 
-After building, serve the static files with `python3 -m http.server 5201 --bind 127.0.0.1 -d dist`. With Playwright and Chromium available, run `node tests/navigation.browser.cjs`, `node tests/phone.browser.cjs`, `node tests/flex.browser.cjs` and `node tests/live.browser.cjs`. Set `CHROMIUM` to a local browser executable if needed. These checks use synthetic prices and reports. No brokerage credentials or market data keys are required.
+After building, serve the static files with `python3 -m http.server 5201 --bind 127.0.0.1 -d dist`. With Playwright and Chromium available, run `node tests/navigation.browser.cjs`, `node tests/phone.browser.cjs`, `node tests/flex.browser.cjs` and `node tests/live.browser.cjs`. Set `CHROMIUM` to a local browser executable if needed. The navigation script also runs the Back sequences in tests/back-paths.cjs. These checks use synthetic prices and reports. No brokerage credentials or market data keys are required.
 
 ### Checking the glasses display
 
