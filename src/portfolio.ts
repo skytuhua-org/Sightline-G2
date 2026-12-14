@@ -1,9 +1,10 @@
-import { canvas, message } from './display.ts'
+import { heading, rowInk, rule, surface, text } from './hud.ts'
+import { message } from './display.ts'
 import { hasUSChart, parseStatement, type Amount, type Holding, type Portfolio } from './statement.ts'
 
 type Metric = [string, Amount, boolean?]
 type Render = (frame: HTMLCanvasElement, status: string) => void
-export type Selection = { holding: Holding, account: string, fromMovers?: boolean }
+export type Selection = { holding: Holding, account: string, fromMovers?: boolean, pickerOffset?: number }
 const el = (id: string) => document.getElementById(id)!
 
 function format([label, value, signed]: Metric) {
@@ -54,71 +55,54 @@ function statsPageCount(data: Portfolio) {
 }
 
 function frame(data: Portfolio, page: number) {
-  const ctx = canvas().getContext('2d')!
-  ctx.fillStyle = 'black'
-  ctx.fillRect(0, 0, 576, 288)
+  const ctx = surface()
   const statsPages = statsPageCount(data)
   if (page >= statsPages) {
     const holdingIndex = page - statsPages
     const start = Math.floor(holdingIndex / 4) * 4
-    ctx.font = 'bold 22px sans-serif'
-    ctx.fillStyle = 'white'
-    ctx.fillText('Portfolio charts', 9, 26)
-    ctx.textAlign = 'right'
-    ctx.fillText('Value', 355, 26)
-    ctx.fillText('Unrealized P&L', 566, 26)
+    text(ctx, 'Holdings  ' + (holdingIndex + 1) + '/' + data.holdings.length, 12, 23, 205, 24)
+    text(ctx, 'Value', 367, 23, 134, 21, '#ccc', 'right')
+    text(ctx, 'Unrealized P&L', 558, 23, 180, 21, '#ccc', 'right')
+    rule(ctx, 44)
     data.holdings.slice(start, start + 4).forEach((row, index) => {
-      const selected = holdingIndex === start + index
-      const y = 37 + index * 53
-      if (selected) {
-        ctx.fillStyle = 'white'
-        ctx.fillRect(1, y, 574, 51)
-      }
-      ctx.fillStyle = selected ? 'black' : 'white'
-      ctx.textAlign = 'left'
-      ctx.font = 'bold 24px sans-serif'
-      ctx.fillText(row.symbol, 10, y + 22, 165)
-      ctx.font = '18px sans-serif'
-      ctx.fillText(format(['Quantity', row.quantity]) + ' · ' + row.currency, 10, y + 44, 165)
-      ctx.textAlign = 'right'
-      ctx.font = 'bold 25px sans-serif'
-      ctx.fillText(format(['Value', row.value]), 355, y + 34, 168)
-      ctx.fillText(format(['Unrealized', row.unrealized, true]), 566, y + 34, 200)
+      const top = 51 + index * 58
+      const ink = rowInk(ctx, top, holdingIndex === start + index)
+      text(ctx, row.symbol, 17, top + 17, 176, 24, ink)
+      const detail = canChart(row) ? format(['Quantity', row.quantity]) + ' × ' + format(['Price', row.price]) : 'No chart'
+      text(ctx, detail + ' ' + row.currency, 17, top + 40, 188, 18, ink, 'left', false)
+      text(ctx, format(['Value', row.value]), 367, top + 27, 156, 25, ink, 'right')
+      text(ctx, format(['Unrealized', row.unrealized, true]), 558, top + 27, 180, 25, ink, 'right')
     })
-    ctx.fillStyle = 'white'
-    ctx.font = '20px sans-serif'
-    ctx.textAlign = 'left'
-    ctx.fillText((holdingIndex + 1) + ' / ' + data.holdings.length, 10, 277)
-    ctx.textAlign = 'right'
-    const hint = canChart(data.holdings[holdingIndex]) ? 'Tap for chart' : 'No chart'
-    ctx.fillText(hint, 566, 277)
     return ctx.canvas
   }
-  const all = metrics(data)
-  const items = all.slice(page * 6, page * 6 + 6)
-  ctx.fillStyle = 'white'
-  ctx.font = 'bold 26px sans-serif'
-  const account = data.accounts.find(a => a.key === data.selected)?.label ?? ''
-  const heading = statsPages > 1 ? `Stats ${page + 1}/${statsPages} · ${data.currency}` : 'Portfolio · ' + data.currency + '  ' + account
-  ctx.fillText(heading, 10, 29, 375)
-  ctx.textAlign = 'right'
-  ctx.font = 'bold 21px sans-serif'
-  ctx.fillText(data.holdings.length + (data.holdings.length === 1 ? ' holding' : ' holdings'), 566, 29, 165)
-  ctx.textAlign = 'left'
-  items.forEach((item, index) => {
-    const x = index % 2 * 288 + 10
-    const y = 61 + Math.floor(index / 2) * 69
-    ctx.fillStyle = '#aaa'
-    ctx.font = '19px sans-serif'
-    ctx.fillText(item[0], x, y)
-    ctx.font = page === 0 && index === 0 ? 'bold 35px sans-serif' : 'bold 30px sans-serif'
-    ctx.fillStyle = 'white'
-    ctx.fillText(format(item), x, y + 32, 267)
-  })
-  ctx.font = '18px sans-serif'
-  ctx.fillText(data.period ?? 'Updated ' + new Date(data.asOf).toLocaleTimeString(), 10, 274, 315)
-  ctx.textAlign = 'right'
-  ctx.fillText(data.holdings.length || statsPages > 1 ? 'Swipe · Tap for menu' : 'Tap for menu', 566, 274, 230)
+
+  const items = metrics(data).slice(page * 6, page * 6 + 6)
+  const pageLabel = statsPages > 1 ? '   ' + (page + 1) + '/' + statsPages : ''
+  const when = data.period?.split(' - ').at(-1) ?? new Date(data.asOf).toLocaleTimeString()
+  const account = data.accounts.length > 1 ? data.accounts.find(a => a.key === data.selected)?.label : undefined
+  heading(ctx, (account ?? 'Account') + ' · ' + data.currency + pageLabel, when)
+  if (!items.length) {
+    text(ctx, 'No balance summary in statement', 12, 123, 550, 27)
+    text(ctx, 'Swipe for holdings', 12, 172, 550, 23, '#ccc')
+  }
+  if (items.length <= 3) {
+    items.forEach((item, index) => {
+      const y = 86 + index * 80
+      text(ctx, item[0], 12, y, 215, 23, '#ccc')
+      text(ctx, format(item), 563, y, 325, 34, '#fff', 'right')
+      if (index < items.length - 1) rule(ctx, y + 38)
+    })
+  } else {
+    const rowHeight = items.length === 4 ? 118 : 80
+    items.forEach((item, index) => {
+      const x = index % 2 === 0 ? 12 : 304
+      const middle = 45 + (Math.floor(index / 2) + .5) * rowHeight
+      text(ctx, item[0], x, middle - 17, 260, 20, '#bbb', 'left', false)
+      text(ctx, format(item), x, middle + 14, 260, 32)
+    })
+    ctx.fillStyle = '#555'
+    ctx.fillRect(287, 57, 1, 218)
+  }
   return ctx.canvas
 }
 
@@ -134,6 +118,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   const paired = document.body.dataset.role !== 'standalone'
   let current: Portfolio | undefined
   let statement: Portfolio | undefined
+  let lastAccount: Portfolio | undefined
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
     if (saved && Array.isArray(saved.holdings) && typeof saved.currency === 'string') statement = saved
@@ -277,6 +262,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
       const data = await response.json()
       if (controller.signal.aborted) return
       if (!response.ok) throw Error(data.error)
+      lastAccount = data
       persist(data)
       show(data)
     } catch (error) {
@@ -293,6 +279,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   }
 
   account.onchange = () => {
+    lastAccount = undefined
     page = 0
     filter.value = ''
     clear()
@@ -306,6 +293,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
       const text = await input.text()
       if (!active) return
       statement = parseStatement(text)
+      lastAccount = undefined
       persist(statement)
       csv.value = ''
       paste.open = false
@@ -335,14 +323,17 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   }
   return {
     stop,
-    get current() { return current ?? statement },
+    get current() { return current ?? statement ?? lastAccount },
     get statement() { return statement },
     get canRefresh() { return paired && !statement },
     get overview() { return !current || page < statsPageCount(current) },
-    get accounts() { return current?.accounts ?? [] },
+    get accounts() { return (current ?? lastAccount)?.accounts ?? [] },
     chooseAccount(key: string) {
       account.value = key
       account.dispatchEvent(new Event('change'))
+    },
+    focusHolding(data: Portfolio, index: number) {
+      page = statsPageCount(data) + index
     },
     reset() { page = 0; draw() },
     openHoldings() {

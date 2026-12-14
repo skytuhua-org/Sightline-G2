@@ -57,13 +57,23 @@ export function chartFrame(
 ) {
   const ctx = blank()
   const { price, percent } = quote(data, currency)
-  ctx.font = 'bold 25px sans-serif'
-  ctx.fillText(market + '  ' + period, 7, 18, 184)
-  ctx.font = 'bold 31px sans-serif'
+  ctx.font = 'bold 26px Arial, sans-serif'
+  ctx.fillText(market, 9, 19, 136)
+  const left = Math.min(136, Math.ceil(ctx.measureText(market).width)) + 21
+  ctx.fillStyle = 'white'
+  ctx.beginPath()
+  ctx.roundRect(left, 5, 56, 26, 5)
+  ctx.fill()
+  ctx.fillStyle = 'black'
+  ctx.textAlign = 'center'
+  ctx.font = 'bold 20px Arial, sans-serif'
+  ctx.fillText(period, left + 28, 19, 50)
+  ctx.fillStyle = 'white'
+  ctx.font = 'bold 31px Arial, sans-serif'
   ctx.textAlign = 'right'
-  ctx.fillText(price, 415, 18, 214)
-  ctx.font = 'bold 24px sans-serif'
-  ctx.fillText(percent, 566, 18, 138)
+  ctx.fillText(price, 428, 19, 410 - left - 56)
+  ctx.font = 'bold 24px Arial, sans-serif'
+  ctx.fillText(percent, 566, 19, 124)
 
   // A real attached container lets Lightweight Charts measure fonts and pixel ratio.
   const container = document.createElement('div')
@@ -94,7 +104,9 @@ export function plot(
       background: { type: ColorType.Solid, color: glasses ? '#000' : '#ffffff' },
       textColor: glasses ? '#ddd' : '#64748b', fontSize: glasses ? 19 : 12, attributionLogo: false
     },
-    grid: { vertLines: { visible: false }, horzLines: { color: glasses ? '#363636' : '#eff1f5' } },
+    grid: { vertLines: { visible: false }, horzLines: {
+      color: glasses ? '#444' : '#eff1f5', style: glasses ? LineStyle.Dotted : LineStyle.Solid
+    } },
     timeScale: {
       visible: !glasses, borderVisible: false, timeVisible: period !== '1D', secondsVisible: false,
       lockVisibleTimeRangeOnResize: true,
@@ -103,14 +115,14 @@ export function plot(
         return period === '1D' || period === '4h' ? iso.slice(5, 10) : iso.slice(11, 16)
       }
     },
-    rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: .06, bottom: .06 } },
+    rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: glasses ? .09 : .06, bottom: glasses ? .09 : .06 } },
     handleScroll: false, handleScale: false
   })
   try {
     const priceFormat = { type: 'price' as const, precision, minMove: 10 ** -precision }
     const up = glasses ? '#fff' : '#0d8a5a'
     const down = glasses ? '#fff' : '#d12f44'
-    const common = { priceFormat, priceLineVisible: true, priceLineColor: '#8491a6', lastValueVisible: false }
+    const common = { priceFormat, priceLineVisible: true, priceLineColor: glasses ? '#bbb' : '#8491a6', lastValueVisible: false }
     if (style === 'line') {
       const series = chart.addSeries(LineSeries, { ...common, color: up, lineWidth: glasses ? 3 : 2 })
       series.setData(data.map(bar => ({ time: bar.time, value: bar.close })))

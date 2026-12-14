@@ -11,6 +11,7 @@ import { portfolio, type Selection } from './portfolio.ts'
 import stocks from '../ibkr-symbols.json'
 import { chartFrame, decode, message, mirrorFrame, plot, preview, quote } from './display.ts'
 import { pair, receive, share } from './mirror.ts'
+import { portfolioPanel, holdingsPanel, chartPanel, simplePanel } from './hud.ts'
 import { glasses } from './glasses.ts'
 import { glassMenu, type Choice } from './menu.ts'
 import { marketOverview } from './overview.ts'
@@ -81,13 +82,14 @@ let request: AbortController | undefined
 let refresh: number
 let stopSharing: (() => void) | undefined
 let savedSnapshot: HTMLCanvasElement | undefined
+let chartBars: Candle[] = []
 let visibleBars = 24
 let lastMarket: Provider = 'stock'
 const lastSymbols: Partial<Record<Provider, string>> = {}
 let redraw: (() => void) | undefined
 let lastFrame: HTMLCanvasElement | undefined
 let glassesFrame: HTMLCanvasElement | undefined
-let glassesList: { title: string, items: string[], subtitle?: string } | undefined
+let glassesList: { title: string, items: string[], panel?: HTMLCanvasElement } | undefined
 let noticeTimer: number | undefined
 const notifications: PriceAlert[] = []
 const menu = glassMenu(showOnGlasses, showListOnGlasses)
@@ -116,9 +118,9 @@ function showOnGlasses(frame: HTMLCanvasElement) {
   if (noticeTimer === undefined) output.show(frame)
 }
 
-function showListOnGlasses(title: string, items: string[], subtitle?: string) {
-  glassesList = { title, items, subtitle }
-  if (noticeTimer === undefined) output.showList(title, items, subtitle)
+function showListOnGlasses(title: string, items: string[], panel?: HTMLCanvasElement) {
+  glassesList = { title, items, panel }
+  if (noticeTimer === undefined) output.showList(title, items, panel)
 }
 
 function dismissAlert() {
@@ -126,7 +128,7 @@ function dismissAlert() {
   noticeTimer = undefined
   if (notifications.length) return showNextAlert()
   element('notice').textContent = ''
-  if (glassesList) output.showList(glassesList.title, glassesList.items, glassesList.subtitle)
+  if (glassesList) output.showList(glassesList.title, glassesList.items, glassesList.panel)
   else if (glassesFrame) output.show(glassesFrame)
 }
 
@@ -189,8 +191,9 @@ const output = glasses((status, ready) => {
     voice.cancel()
     if (menu.active) return menu.back()
     if (mode === 'tab') return setMode(previousMode)
-    if (mode === 'movers') return setMode('portfolio')
+    if (mode === 'movers') return openHomeMenu()
     if (mode === 'market' && fromOverview) return setMode('overview')
+    if (mode === 'market' && selected?.pickerOffset !== undefined) return openPortfolioChartsMenu(selected.pickerOffset)
     if (mode === 'market' && selected) return setMode(selected.fromMovers ? 'movers' : 'portfolio')
     if (mode === 'portfolio' && !dashboard.overview) return dashboard.reset()
     return openHomeMenu()
@@ -243,13 +246,18 @@ function resumeMarket() {
   setMode('market')
 }
 
+function chartSettings(title: string) {
+  const ticker = symbol.value + (provider === 'kraken' ? '/USD' : '')
+  return chartPanel(title, ticker, labels[interval], chartBars, visibleBars, selected?.holding.currency)
+}
+
 function chooseInterval() {
   const periods: Choice[] = []
   labels.forEach((label, index) => {
     if (provider === 'stock' && intervals[index] === 240) return
-    periods.push([label, () => { interval = index; selectMarket() }])
+    periods.push([label + (index === interval ? '  ·  Current' : ''), () => { interval = index; selectMarket() }])
   })
-  menu.open('Interval', periods, openMenu, periods.findIndex(([name]) => name === labels[interval]))
+  menu.open('Interval', periods, openMenu, 0, chartSettings('Interval'))
 }
 
 function toggleStyle() {
@@ -265,8 +273,10 @@ function changeZoom(count: number) {
 }
 
 function chooseZoom() {
-  const choices: Choice[] = zoomLevels.map(([count, label]) => [label, () => changeZoom(count)])
-  menu.open('Zoom', choices, openMenu, zoomLevels.findIndex(([count]) => count === visibleBars))
+  const choices: Choice[] = zoomLevels.map(([count, label]) => [
+    count === visibleBars ? count + ' bars  ·  Current' : label, () => changeZoom(count)
+  ])
+  menu.open('Zoom', choices, openMenu, 0, chartSettings('Zoom'))
 }
 
 function changeIndicator(value: Indicator) {
@@ -292,7 +302,17 @@ function saveChart() {
 }
 
 function confirmExit() {
-  menu.open('Exit Sightline?', [['Exit', () => { void output.bridge?.shutDownPageContainer(0) }]], openHomeMenu, 1)
+  menu.open('Exit Sightline?', [['Exit', () => { void output.bridge?.shutDownPageContainer(0) }]],
+    openHomeMenu, 0, simplePanel('Exit Sightline?', 'Back to keep browsing'))
+}
+
+function openFavorites(back: () => void, offset = 0) {
+  const items = favorites.items
+  const choices: Choice[] = items.slice(offset, offset + 18).map(item =>
+    [item.symbol + (item.provider === 'kraken' ? '/USD' : ''), () => openFavorite(item)])
+  if (offset + 18 < items.length) choices.push(['More favorites', () => openFavorites(back, offset + 18)])
+  menu.open('Favorites', choices, offset ? () => openFavorites(back, offset - 18) : back, 0,
+    simplePanel('Favorites', 'Tap to open chart'))
 }
 
 function openPortfolioChartsMenu(offset = 0) {
@@ -304,13 +324,16 @@ function openPortfolioChartsMenu(offset = 0) {
   }
   const pageSize = 17
   const slice = data.holdings.slice(offset, offset + pageSize)
-  const options: Choice[] = slice.map(holding => {
+  const options: Choice[] = slice.map((holding, index) => {
     const chartable = !!holding.contractId || hasUSChart(holding)
-    const pnl = holding.unrealized === null ? '' : (holding.unrealized >= 0 ? ' +' : ' ') + holding.unrealized.toFixed(0)
+    const pnl = holding.unrealized === null ? '' : '   ' + holding.unrealized.toLocaleString('en-US', {
+      maximumFractionDigits: 2, signDisplay: 'exceptZero'
+    })
     const label = chartable ? holding.symbol + pnl : holding.symbol + ' (no chart)'
     return [label, () => {
-      if (chartable) openHolding({ holding, account: data.selected })
-      else openPortfolioChartsMenu(offset)
+      if (!chartable) return openPortfolioChartsMenu(offset)
+      dashboard.focusHolding(data, offset + index)
+      openHolding({ holding, account: data.selected, pickerOffset: offset })
     }]
   })
   if (offset + pageSize < data.holdings.length) {
@@ -319,7 +342,8 @@ function openPortfolioChartsMenu(offset = 0) {
   const heading = data.holdings.length > pageSize
     ? `Portfolio charts (${offset + 1}-${offset + slice.length}/${data.holdings.length})`
     : 'Portfolio charts'
-  menu.open(heading, options, offset > 0 ? () => openPortfolioChartsMenu(offset - pageSize) : openHomeMenu)
+  menu.open(heading, options, offset > 0 ? () => openPortfolioChartsMenu(offset - pageSize) : openHomeMenu,
+    0, holdingsPanel(data, offset, slice.length))
 }
 
 function openHomeMenu() {
@@ -330,14 +354,13 @@ function openHomeMenu() {
     }],
     ['Portfolio charts', () => openPortfolioChartsMenu(0)],
     ['Market overview', () => setMode('overview')],
-    ['Charts', resumeMarket]
+    ['Stock & crypto charts', resumeMarket]
   ]
   if (dashboard.statement?.holdings.some(hasUSChart)) {
     options.push(['Portfolio movers', () => setMode('movers')])
   }
   if (favorites.items.length) {
-    options.push(['Favorites', () => menu.open('Favorites', favorites.items.map(item =>
-      [item.symbol + (item.provider === 'kraken' ? '/USD' : ''), () => openFavorite(item)]), openHomeMenu)])
+    options.push(['Favorites', () => openFavorites(openHomeMenu)])
   }
   if (dashboard.accounts.length > 1) {
     for (const account of dashboard.accounts) {
@@ -350,75 +373,44 @@ function openHomeMenu() {
   if (dashboard.canRefresh) options.push(['Refresh portfolio', () => setMode('portfolio')])
   if (sharedFrame) options.unshift(['TradingView tab', () => sharedFrame ? setMode('tab') : returnToView()])
   const data = dashboard.current
-  const money = (value: number, signed = false) => value.toLocaleString('en-US', {
-    maximumFractionDigits: Math.abs(value) >= 1000 ? 0 : 2,
-    signDisplay: signed ? 'exceptZero' : 'auto'
-  })
-  const prefix = data?.currency === 'USD' ? '$' : (data?.currency ? data.currency + ' ' : '')
-  const heading = data?.net !== null && data?.net !== undefined
-    ? 'Portfolio · ' + prefix + money(data.net)
-    : 'Sightline · Portfolio'
-  const parts: string[] = []
-  if (data) {
-    if (data.daily !== null) parts.push('Day ' + money(data.daily, true))
-    if (data.unrealized !== null) parts.push('Unrl ' + money(data.unrealized, true))
-    if (data.daily === null && data.realized !== null) parts.push('Real ' + money(data.realized, true))
-    if (data.cash !== null) parts.push('Cash ' + prefix + money(data.cash))
-    if (!parts.length) parts.push(data.holdings.length + (data.holdings.length === 1 ? ' holding' : ' holdings'))
-  }
-  const subtitle = data ? parts.join(' · ') : 'No IBKR account yet · Import CSV on iPhone'
-  menu.open(heading, options, confirmExit, 0, subtitle)
+  let title = data?.net != null ? 'Portfolio · ' + data.currency + ' ' + data.net.toLocaleString('en-US') : 'Portfolio'
+  if (data?.daily != null) title += ' · Day P&L ' + data.daily.toLocaleString('en-US', { signDisplay: 'exceptZero' })
+  menu.open(title, options, confirmExit, 0, portfolioPanel(data), 'Exit…')
 }
 
 function openMenu() {
   const options: Choice[] = []
-  if (mode === 'market') {
-    if (redraw) {
-      options.push(['Zoom · ' + visibleBars + ' bars', chooseZoom])
-    }
-    options.push(['Home menu', openHomeMenu])
-    options.push(['Portfolio charts', () => openPortfolioChartsMenu(0)])
-    options.push(['Market overview', () => setMode('overview')])
-    const average = holdingBasis(selected?.holding, provider)
-    if (average !== undefined) {
-      const label = (basisToggle.checked ? 'Hide' : 'Show') + ' avg · ' + average.toFixed(2)
-      options.push([label, () => basisToggle.click()])
-    }
-    options.push(['Indicator · ' + indicatorNames[indicator], () => {
-      const choices: Choice[] = indicators.map(key => [indicatorNames[key], () => changeIndicator(key)])
-      menu.open('Indicator', choices, openMenu, indicators.indexOf(indicator))
-    }])
-    if (dashboard.statement?.holdings.some(hasUSChart)) {
-      options.push(['Portfolio movers', () => setMode('movers')])
-    }
-    const current = currentMarket()
-    if (!element('favorite').hidden) {
-      options.push([favorites.has(current) ? 'Remove favorite' : 'Add to favorites', () => {
-        favorites.toggle(current)
-        returnToView()
-      }])
-    }
-    if (favorites.items.length) {
-      options.push(['Favorites', () => menu.open('Favorites', favorites.items.map(item =>
-        [item.symbol + (item.provider === 'kraken' ? '/USD' : ''), () => openFavorite(item)]), openMenu)])
-    }
-    options.push(['Interval · ' + labels[interval], chooseInterval])
-    options.push([style === 'line' ? 'Show candles' : 'Show line', toggleStyle])
-    for (const button of element('providers').querySelectorAll('button')) {
-      if (button.hidden || button.disabled || button.value === provider) continue
-      options.push(['Switch to ' + button.textContent, () => button.click()])
-    }
-  } else {
-    options.push(['Charts', resumeMarket])
-    if (dashboard.accounts.length > 1) {
-      for (const account of dashboard.accounts) {
-        options.push(['IBKR ' + account.label, () => dashboard.chooseAccount(account.key)])
-      }
-    }
-    if (dashboard.canRefresh) options.push(['Refresh portfolio', () => setMode('portfolio')])
+  if (redraw) options.push(['Zoom · ' + visibleBars + ' bars', chooseZoom])
+  options.push(['Interval · ' + labels[interval], chooseInterval])
+  options.push(['Indicator · ' + indicatorNames[indicator], () => {
+    const choices: Choice[] = indicators.map(key => [
+      indicatorNames[key] + (key === indicator ? '  ·  Current' : ''), () => changeIndicator(key)
+    ])
+    menu.open('Indicator', choices, openMenu, 0, chartSettings('Indicator'))
+  }])
+  options.push([style === 'line' ? 'Show candles' : 'Show line', toggleStyle])
+  const average = holdingBasis(selected?.holding, provider)
+  if (average !== undefined) {
+    options.push([basisToggle.checked ? 'Hide cost basis' : 'Show cost basis', () => basisToggle.click()])
   }
-  if (sharedFrame) options.unshift(['TradingView tab', () => sharedFrame ? setMode('tab') : returnToView()])
-  menu.open(mode === 'market' ? symbol.value + '  ' + labels[interval] : 'Portfolio', options, returnToView)
+  options.push(['Home menu', openHomeMenu])
+  const current = currentMarket()
+  if (!element('favorite').hidden) {
+    options.push([favorites.has(current) ? 'Remove favorite' : 'Add to favorites', () => {
+      favorites.toggle(current)
+      returnToView()
+    }])
+  }
+  if (favorites.items.length) options.push(['Favorites', () => openFavorites(openMenu)])
+  options.push(['Portfolio charts', () => openPortfolioChartsMenu(0)])
+  options.push(['Market overview', () => setMode('overview')])
+  if (dashboard.statement?.holdings.some(hasUSChart)) options.push(['Portfolio movers', () => setMode('movers')])
+  for (const button of element('providers').querySelectorAll('button')) {
+    if (button.hidden || button.disabled || button.value === provider) continue
+    options.push(['Switch to ' + button.textContent, () => button.click()])
+  }
+  if (sharedFrame) options.push(['TradingView tab', () => sharedFrame ? setMode('tab') : returnToView()])
+  menu.open(symbol.value + '  ' + labels[interval], options, returnToView, 0, chartSettings('Chart tools'))
 }
 
 function search(text: string) {
@@ -482,6 +474,7 @@ function render(frame: HTMLCanvasElement, status: string, marketChart = false) {
   element('status').textContent = status
   lastFrame = frame
   if (!menu.active) showOnGlasses(frame)
+  else if (menu.returnsTo(confirmExit) && mode === 'portfolio') openHomeMenu()
 }
 
 function showBar(bar: Candle) {
@@ -509,6 +502,7 @@ function selectMarket() {
   menu.close()
   showAlerts(false)
   redraw = undefined
+  chartBars = []
   cancelMarket()
   voiceStatus.textContent = ''
   const ibkr = provider === 'ibkr'
@@ -568,6 +562,7 @@ function selectMarket() {
       element('basisToggle').hidden = average === undefined
       saveChart()
       error.textContent = ''
+      chartBars = bars
       const last = bars[bars.length - 1]
       const status = ibkr ? source.split(' · ').slice(1).join(' · ') : ''
       redraw = () => {
@@ -581,6 +576,7 @@ function selectMarket() {
     } catch (failure) {
       if (controller.signal.aborted && controller.signal.reason !== 'timeout') return
       redraw = undefined
+      chartBars = []
       error.textContent = failure instanceof Error && !controller.signal.aborted
         ? failure.message : 'Check your connection and try again.'
       render(message(title, 'Data unavailable · tap for options'), sourceName + ' unavailable')
@@ -637,7 +633,7 @@ function setMode(value: string) {
   pressed('mode', mode === 'movers' ? 'portfolio' : mode)
   if (mode === 'portfolio') {
     element('swipeHint').textContent = 'Review holdings'
-    element('tapHint').textContent = role === 'standalone' ? 'Return to chart or open holding' : 'Menu or holding chart'
+    element('tapHint').textContent = 'Menu or holding chart'
     dashboard.start()
   } else if (mode === 'movers') {
     element('heading').textContent = 'Portfolio movers'
@@ -645,7 +641,7 @@ function setMode(value: string) {
     window.scrollTo(0, 0)
   } else if (mode === 'overview') {
     element('heading').textContent = 'Market overview'
-    overview.start(dashboard.statement?.holdings ?? [])
+    overview.start(dashboard.current?.holdings ?? [])
   } else if (mode === 'market') selectMarket()
   else if (mode === 'tab' && sharedFrame) render(sharedFrame, 'TradingView tab · desktop')
   else if (mode === 'image') {
@@ -805,7 +801,7 @@ if (role === 'standalone') {
 setMode('portfolio')
 if (role !== 'sender') openHomeMenu()
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && ['portfolio', 'market', 'overview'].includes(mode)) setMode(mode)
+  if (!document.hidden && !menu.active && ['portfolio', 'market', 'overview'].includes(mode)) setMode(mode)
 })
 if (role === 'receiver') {
   receive((frame, status) => {

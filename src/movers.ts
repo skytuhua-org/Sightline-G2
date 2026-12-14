@@ -1,4 +1,5 @@
-import { canvas, message } from './display.ts'
+import { heading, rowInk, surface, text } from './hud.ts'
+import { message } from './display.ts'
 import { stockHistory } from './market.ts'
 import { chartSymbol, hasUSChart, type Holding, type Portfolio } from './statement.ts'
 
@@ -130,38 +131,19 @@ export function renderMovers(container: HTMLElement, movers: Movers, onSelect: (
 export function moversFrame({ since, rows, note, more }: Movers, index = 0) {
   if (more && index === rows.length) return message('Check more holdings', 'Tap to include the next group')
   if (!rows.length) return message('Movers', note)
-  const ctx = canvas().getContext('2d')!
-  ctx.fillStyle = 'black'
-  ctx.fillRect(0, 0, 576, 288)
-  ctx.fillStyle = 'white'
-  ctx.font = 'bold 23px sans-serif'
-  ctx.fillText('Movers since ' + since, 10, 27)
-  ctx.textAlign = 'right'
-  ctx.fillText(more ? 'Swipe for more' : 'Price change', 566, 27)
+  const ctx = surface()
+  heading(ctx, 'Portfolio movers', 'Since ' + since)
   const start = Math.floor(index / 4) * 4
   rows.slice(start, start + 4).forEach((row, offset) => {
-    const y = 38 + offset * 53
-    const selected = start + offset === index
-    if (selected) {
-      ctx.fillStyle = 'white'
-      ctx.fillRect(1, y, 574, 51)
-    }
-    ctx.fillStyle = selected ? 'black' : 'white'
-    ctx.textAlign = 'left'
-    ctx.font = 'bold 25px sans-serif'
-    ctx.fillText(row.holding.symbol, 10, y + 34, 171)
-    ctx.textAlign = 'right'
-    ctx.fillText(change.format(row.percent) + '%', 566, y + 34, 165)
-    ctx.fillText(dollars.format(row.close), 388, y + 23, 192)
-    ctx.font = '19px sans-serif'
-    ctx.fillText(row.date, 388, y + 44)
+    const top = 47 + offset * 53
+    const ink = rowInk(ctx, top, start + offset === index)
+    text(ctx, row.holding.symbol, 18, top + 27, 134, 25, ink)
+    text(ctx, dollars.format(row.close), 385, top + 16, 211, 23, ink, 'right')
+    text(ctx, row.date, 385, top + 39, 211, 18, ink, 'right', false)
+    text(ctx, change.format(row.percent) + '%', 557, top + 27, 159, 26, ink, 'right')
   })
-  ctx.fillStyle = 'white'
-  ctx.font = '20px sans-serif'
-  ctx.textAlign = 'left'
-  ctx.fillText(`${index + 1} / ${rows.length}` + (note ? ' · Partial results' : ''), 10, 277)
-  ctx.textAlign = 'right'
-  ctx.fillText('Tap for chart', 566, 277)
+  text(ctx, (index + 1) + ' / ' + rows.length + (note ? ' · Partial results' : ''), 12, 274, 310, 18, '#ccc')
+  text(ctx, more ? 'Swipe for more' : 'Tap for chart', 564, 274, 220, 18, '#ccc', 'right')
   return ctx.canvas
 }
 

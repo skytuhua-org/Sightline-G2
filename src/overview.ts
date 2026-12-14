@@ -1,3 +1,4 @@
+import { heading, rowInk, surface, text, trace } from './hud.ts'
 import { canvas, message } from './display.ts'
 import { stockHistory, type Candle } from './market.ts'
 import { chartSymbol, hasUSChart, type Holding } from './statement.ts'
@@ -26,48 +27,19 @@ export function dailyQuote(bars: Candle[]) {
 
 type Row = { symbol: string, quote?: ReturnType<typeof dailyQuote> }
 
-function sparkline(ctx: CanvasRenderingContext2D, prices: number[], x: number, y: number, color: string) {
-  const low = Math.min(...prices)
-  const range = Math.max(...prices) - low
-  ctx.strokeStyle = color
-  ctx.lineWidth = 3
-  ctx.lineJoin = 'round'
-  ctx.beginPath()
-  prices.forEach((price, i) => {
-    const offset = range ? (price - low) / range : .5
-    ctx.lineTo(x + i * 132 / (prices.length - 1), y + 36 * (1 - offset))
-  })
-  ctx.stroke()
-}
-
 function overviewFrame(rows: Row[], index: number) {
-  const ctx = canvas().getContext('2d')!
-  ctx.fillStyle = 'black'
-  ctx.fillRect(0, 0, 576, 288)
-  ctx.fillStyle = 'white'
-  ctx.font = 'bold 21px sans-serif'
-  ctx.fillText('Market overview', 10, 26)
-  ctx.textAlign = 'right'
-  ctx.fillText('Daily change', 566, 26)
-  const height = rows.length === 2 ? 100 : 62
+  const ctx = surface()
+  heading(ctx, 'Market overview', '20 sessions   /   Day %')
+  const step = Math.floor(232 / rows.length)
   rows.forEach(({ symbol, quote }, i) => {
-    const top = 37 + i * height
-    const y = top + height / 2
-    if (i === index) {
-      ctx.fillStyle = 'white'
-      ctx.fillRect(1, top, 574, height - 3)
-    }
-    const ink = i === index ? 'black' : 'white'
-    ctx.fillStyle = ink
-    ctx.font = 'bold 25px sans-serif'
-    ctx.textAlign = 'left'
-    ctx.fillText(symbol, 10, y + 7, 112)
-    ctx.textAlign = 'right'
+    const y = 48 + step * i + step / 2
+    const ink = rowInk(ctx, y - 26, i === index)
+    text(ctx, symbol, 18, y, 106, 25, ink)
     if (quote) {
-      sparkline(ctx, quote.prices, 134, y - 19, ink)
-      ctx.fillText(quote.close, 425, y + 7, 146)
-    }
-    ctx.fillText(quote?.change ?? 'Unavailable', 566, y + 7, 130)
+      trace(ctx, quote.prices, 137, y - 17, 132, 34, ink)
+      text(ctx, quote.close, 430, y, 146, 25, ink, 'right')
+      text(ctx, quote.change, 557, y, 118, 24, ink, 'right')
+    } else text(ctx, 'Unavailable', 557, y, 200, 22, ink, 'right')
   })
   return ctx.canvas
 }
@@ -89,7 +61,7 @@ export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElemen
       if (quote) {
         const gain = quote.change.startsWith('+')
         const loss = quote.change.startsWith('-')
-        sparkline(line.getContext('2d')!, quote.prices, 5, 5, loss ? '#d12f44' : '#0d8a5a')
+        trace(line.getContext('2d')!, quote.prices, 5, 5, 132, 36, loss ? '#d12f44' : '#0d8a5a')
         value.textContent = quote.close
         const change = document.createElement('span')
         change.className = gain ? 'gain' : loss ? 'loss' : ''

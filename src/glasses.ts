@@ -20,34 +20,41 @@ const imageLayout = {
   })]
 }
 
-function listLayout(title: string, items: string[], subtitle?: string) {
+const panelTiles = tiles.filter(tile => tile.xPosition === 0)
+
+function listLayout(title: string, items: string[], split: boolean) {
   const safeItems = items.slice(0, 20).map(item => item.slice(0, 60))
-  const headerHeight = subtitle ? 82 : 42
-  const content = subtitle ? title.slice(0, 48) + '\n' + subtitle.slice(0, 64) : title.slice(0, 48)
+  // Leave room for complete 40px rows, including the native selection outline.
+  const height = Math.min(6, safeItems.length) * 40 + 4
+  const y = split ? (288 - height) / 2 : 44
+  const width = split ? 268 : 560
   return {
-    containerTotalNum: 2,
-    textObject: [new TextContainerProperty({
-      containerID: 1, containerName: 'title', zOrderIndex: 1, content,
-      xPosition: 0, yPosition: 0, width: 576, height: headerHeight, isEventCapture: 0
+    containerTotalNum: split ? 3 : 2,
+    imageObject: split ? panelTiles : [],
+    textObject: split ? [] : [new TextContainerProperty({
+      containerID: 2, containerName: 'title', zOrderIndex: 2, content: title,
+      xPosition: 8, yPosition: 4, width: 560, height: 40, isEventCapture: 0
     })],
     listObject: [new ListContainerProperty({
-      containerID: 2, containerName: 'menu', zOrderIndex: 2,
-      xPosition: 0, yPosition: headerHeight + 2, width: 576, height: 288 - headerHeight - 2, isEventCapture: 1,
+      containerID: 1, containerName: 'menu', zOrderIndex: 1,
+      xPosition: split ? 300 : 8, yPosition: y, width, height, isEventCapture: 1,
       itemContainer: new ListItemContainerProperty({
-        itemCount: safeItems.length, itemWidth: 560, isItemSelectBorderEn: 1, itemName: safeItems
+        itemCount: safeItems.length, itemWidth: width, isItemSelectBorderEn: 1, itemName: safeItems
       })
     })]
   }
 }
 
 export type Action = 'tap' | 'back' | 'hold' | 'release' | 'cancel' | 1 | -1 | { select: number }
-type Target = { kind: 'image', frame: HTMLCanvasElement } | { kind: 'list', title: string, items: string[], subtitle?: string }
+type Target = { kind: 'image', frame: HTMLCanvasElement } | { kind: 'list', title: string, items: string[], panel?: HTMLCanvasElement }
 
 export function glasses(status: (text: string, ready: boolean) => void, gesture: (action: Action) => void) {
   let bridge: EvenAppBridge | undefined
   let latest: Target | undefined
   let current: Target | undefined
   let layoutMode: 'none' | 'image' | 'list' = 'none'
+  let splitMenus = true
+  let listKey = ''
   let busy = false
   let connected = true
   let active = true
@@ -83,37 +90,54 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
       while (latest && connected && active) {
         const target = latest
         latest = undefined
-        if (target.kind === 'list') {
-          await applyPage(host, listLayout(target.title, target.items, target.subtitle))
-          layoutMode = 'list'
-          rebuild = false
-          if (connected && active && !latest) status('G2 · menu', true)
-          continue
-        }
-        if (!created || rebuild || layoutMode !== 'image') {
+        const list = target.kind === 'list'
+        const frame = list ? target.panel : target.frame
+        const parts = list ? panelTiles : tiles
+        if (list) {
+          const split = splitMenus && !!frame
+          const key = JSON.stringify([split ? null : target.title, target.items])
+          if (rebuild || layoutMode !== 'list' || listKey !== key) {
+            await applyPage(host, listLayout(target.title, target.items, split))
+            layoutMode = 'list'
+            listKey = key
+            rebuild = false
+          }
+          if (!split) {
+            status('G2 · menu', true)
+            continue
+          }
+        } else if (!created || rebuild || layoutMode !== 'image') {
           await applyPage(host, imageLayout)
           layoutMode = 'image'
           rebuild = false
         }
-        const encoded = await Promise.all(tiles.map(async part => {
+        if (!frame || latest) continue
+        const encoded = await Promise.all(parts.map(async part => {
           const tile = canvas(288, 144)
-          tile.getContext('2d')!.drawImage(target.frame, part.xPosition!, part.yPosition!, 288, 144, 0, 0, 288, 144)
+          tile.getContext('2d')!.drawImage(frame, part.xPosition!, part.yPosition!, 288, 144, 0, 0, 288, 144)
           return new Uint8Array(await (await png(tile)).arrayBuffer())
         }))
-        for (let i = 0; i < tiles.length; i++) {
+        for (let i = 0; i < parts.length; i++) {
           if (!connected || !active || rebuild || latest) break
           const bytes = encoded[i]
           if (sameBytes(sent[i], bytes)) continue
-          const part = tiles[i]
+          const part = parts[i]
           const result = await host.updateImageRawData(new ImageRawDataUpdate({
             containerID: part.containerID, containerName: part.containerName, imageData: bytes
           }))
           if (result !== ImageRawDataUpdateResult.success) throw Error(result)
           sent[i] = bytes
         }
-        if (connected && active && !rebuild && !latest) status('G2 · sent', true)
+        if (connected && active && !rebuild && !latest) status(list ? 'G2 · menu' : 'G2 · sent', true)
       }
     } catch {
+      if (current?.kind === 'list' && splitMenus && current.panel && connected && active) {
+        // Older hosts may accept a native list only on a text-only page.
+        splitMenus = false
+        latest = current
+        rebuild = created
+        return
+      }
       status('G2 · retrying', false)
       rebuild = created
       retry = window.setTimeout(() => {
@@ -199,8 +223,8 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
       current = { kind: 'image', frame }
       refresh()
     },
-    showList(title: string, items: string[], subtitle?: string) {
-      current = { kind: 'list', title, items, subtitle }
+    showList(title: string, items: string[], panel?: HTMLCanvasElement) {
+      current = { kind: 'list', title, items, panel }
       refresh()
     }
   }
