@@ -87,7 +87,7 @@ const lastSymbols: Partial<Record<Provider, string>> = {}
 let redraw: (() => void) | undefined
 let lastFrame: HTMLCanvasElement | undefined
 let glassesFrame: HTMLCanvasElement | undefined
-let glassesList: { title: string, items: string[] } | undefined
+let glassesList: { title: string, items: string[], subtitle?: string } | undefined
 let noticeTimer: number | undefined
 const notifications: PriceAlert[] = []
 const menu = glassMenu(showOnGlasses, showListOnGlasses)
@@ -116,9 +116,9 @@ function showOnGlasses(frame: HTMLCanvasElement) {
   if (noticeTimer === undefined) output.show(frame)
 }
 
-function showListOnGlasses(title: string, items: string[]) {
-  glassesList = { title, items }
-  if (noticeTimer === undefined) output.showList(title, items)
+function showListOnGlasses(title: string, items: string[], subtitle?: string) {
+  glassesList = { title, items, subtitle }
+  if (noticeTimer === undefined) output.showList(title, items, subtitle)
 }
 
 function dismissAlert() {
@@ -126,7 +126,7 @@ function dismissAlert() {
   noticeTimer = undefined
   if (notifications.length) return showNextAlert()
   element('notice').textContent = ''
-  if (glassesList) output.showList(glassesList.title, glassesList.items)
+  if (glassesList) output.showList(glassesList.title, glassesList.items, glassesList.subtitle)
   else if (glassesFrame) output.show(glassesFrame)
 }
 
@@ -349,7 +349,25 @@ function openHomeMenu() {
   }
   if (dashboard.canRefresh) options.push(['Refresh portfolio', () => setMode('portfolio')])
   if (sharedFrame) options.unshift(['TradingView tab', () => sharedFrame ? setMode('tab') : returnToView()])
-  menu.open('Sightline', options, confirmExit)
+  const data = dashboard.current
+  const money = (value: number, signed = false) => value.toLocaleString('en-US', {
+    maximumFractionDigits: Math.abs(value) >= 1000 ? 0 : 2,
+    signDisplay: signed ? 'exceptZero' : 'auto'
+  })
+  const prefix = data?.currency === 'USD' ? '$' : (data?.currency ? data.currency + ' ' : '')
+  const heading = data?.net !== null && data?.net !== undefined
+    ? 'Portfolio · ' + prefix + money(data.net)
+    : 'Sightline · Portfolio'
+  const parts: string[] = []
+  if (data) {
+    if (data.daily !== null) parts.push('Day ' + money(data.daily, true))
+    if (data.unrealized !== null) parts.push('Unrl ' + money(data.unrealized, true))
+    if (data.daily === null && data.realized !== null) parts.push('Real ' + money(data.realized, true))
+    if (data.cash !== null) parts.push('Cash ' + prefix + money(data.cash))
+    if (!parts.length) parts.push(data.holdings.length + (data.holdings.length === 1 ? ' holding' : ' holdings'))
+  }
+  const subtitle = data ? parts.join(' · ') : 'No IBKR account yet · Import CSV on iPhone'
+  menu.open(heading, options, confirmExit, 0, subtitle)
 }
 
 function openMenu() {
@@ -784,7 +802,7 @@ if (role === 'standalone') {
     }
   } catch {}
 }
-setMode(role === 'standalone' ? 'market' : 'portfolio')
+setMode('portfolio')
 if (role !== 'sender') openHomeMenu()
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && ['portfolio', 'market', 'overview'].includes(mode)) setMode(mode)

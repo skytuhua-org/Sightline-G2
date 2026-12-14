@@ -4,16 +4,17 @@ export type Choice = [label: string, run: () => void]
 
 export function glassMenu(
   show: (frame: HTMLCanvasElement) => void,
-  showNative?: (title: string, items: string[]) => void
+  showNative?: (title: string, items: string[], subtitle?: string) => void
 ) {
   let choices: Choice[] = []
   let cursor = 0
   let title = ''
+  let subtitle: string | undefined
   let goBack: () => void
 
   function draw() {
     if (showNative) {
-      showNative(title, choices.map(([label]) => label))
+      showNative(title, choices.map(([label]) => label), subtitle)
       return
     }
     const ctx = canvas().getContext('2d')!
@@ -42,8 +43,9 @@ export function glassMenu(
 
   return {
     get active() { return choices.length > 0 },
-    open(heading: string, options: Choice[], back: () => void, selectedIndex = 0) {
+    open(heading: string, options: Choice[], back: () => void, selectedIndex = 0, detail?: string) {
       title = heading
+      subtitle = detail
       choices = [...options, ['Back', back]]
       goBack = back
       cursor = Math.max(0, selectedIndex)

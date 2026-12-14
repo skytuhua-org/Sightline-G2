@@ -20,17 +20,19 @@ const imageLayout = {
   })]
 }
 
-function listLayout(title: string, items: string[]) {
+function listLayout(title: string, items: string[], subtitle?: string) {
   const safeItems = items.slice(0, 20).map(item => item.slice(0, 60))
+  const headerHeight = subtitle ? 82 : 42
+  const content = subtitle ? title.slice(0, 48) + '\n' + subtitle.slice(0, 64) : title.slice(0, 48)
   return {
     containerTotalNum: 2,
     textObject: [new TextContainerProperty({
-      containerID: 1, containerName: 'title', zOrderIndex: 1, content: title.slice(0, 48),
-      xPosition: 0, yPosition: 0, width: 576, height: 42, isEventCapture: 0
+      containerID: 1, containerName: 'title', zOrderIndex: 1, content,
+      xPosition: 0, yPosition: 0, width: 576, height: headerHeight, isEventCapture: 0
     })],
     listObject: [new ListContainerProperty({
       containerID: 2, containerName: 'menu', zOrderIndex: 2,
-      xPosition: 0, yPosition: 44, width: 576, height: 244, isEventCapture: 1,
+      xPosition: 0, yPosition: headerHeight + 2, width: 576, height: 288 - headerHeight - 2, isEventCapture: 1,
       itemContainer: new ListItemContainerProperty({
         itemCount: safeItems.length, itemWidth: 560, isItemSelectBorderEn: 1, itemName: safeItems
       })
@@ -39,7 +41,7 @@ function listLayout(title: string, items: string[]) {
 }
 
 export type Action = 'tap' | 'back' | 'hold' | 'release' | 'cancel' | 1 | -1 | { select: number }
-type Target = { kind: 'image', frame: HTMLCanvasElement } | { kind: 'list', title: string, items: string[] }
+type Target = { kind: 'image', frame: HTMLCanvasElement } | { kind: 'list', title: string, items: string[], subtitle?: string }
 
 export function glasses(status: (text: string, ready: boolean) => void, gesture: (action: Action) => void) {
   let bridge: EvenAppBridge | undefined
@@ -82,7 +84,7 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
         const target = latest
         latest = undefined
         if (target.kind === 'list') {
-          await applyPage(host, listLayout(target.title, target.items))
+          await applyPage(host, listLayout(target.title, target.items, target.subtitle))
           layoutMode = 'list'
           rebuild = false
           if (connected && active && !latest) status('G2 · menu', true)
@@ -197,8 +199,8 @@ export function glasses(status: (text: string, ready: boolean) => void, gesture:
       current = { kind: 'image', frame }
       refresh()
     },
-    showList(title: string, items: string[]) {
-      current = { kind: 'list', title, items }
+    showList(title: string, items: string[], subtitle?: string) {
+      current = { kind: 'list', title, items, subtitle }
       refresh()
     }
   }
