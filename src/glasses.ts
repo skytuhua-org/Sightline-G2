@@ -6,7 +6,7 @@ import {
 } from '@evenrealities/even_hub_sdk'
 import { canvas, messageText, png } from './display.ts'
 import type { MenuPage } from './menu.ts'
-import { listLayout, heading, headingBytes } from './menuLayout.ts'
+import { listLayout } from './menuLayout.ts'
 
 const tiles = Array.from({ length: 4 }, (_, index) => new ImageContainerProperty({
   containerID: index + 2, containerName: 'chart' + index, zOrderIndex: index + 2,
@@ -56,7 +56,6 @@ export function glasses(
   let rebuild = false
   let retry: number | undefined
   let lastBack = 0
-  let useHeading = true
   let lastPage: MenuPage | undefined
   const sent: (Uint8Array | undefined)[] = [undefined, undefined, undefined, undefined]
 
@@ -94,41 +93,40 @@ export function glasses(
     const previous = rebuild ? undefined : lastPage
     rebuild = false
     lastPage = undefined
-    const layout = listLayout(page, useHeading)
-    try {
-      // Keep native focus during portfolio refreshes. Update only changed fields.
-      const sameList = previous && JSON.stringify(previous.items) === JSON.stringify(page.items)
-      const sameRows = sameList && previous.panel.rows.length === page.panel.rows.length &&
-        previous.panel.rows.every((row, i) => row[0] === page.panel.rows[i][0] && !!row[1] === !!page.panel.rows[i][1])
-      let reuse = false
-      if (sameRows) {
-        const old = listLayout(previous, useHeading).textObject
-        reuse = true
-        for (const [i, text] of layout.textObject.entries()) {
-          if (text.content === old[i].content) continue
-          if (superseded()) return
-          const { containerID, containerName, content } = text
-          if (!await host.textContainerUpgrade(new TextContainerUpgrade({ containerID, containerName, content }))) {
-            reuse = false
-            break
+    const layout = listLayout(page)
+    if (previous && previous.panel.wide === page.panel.wide &&
+        JSON.stringify(previous.items) === JSON.stringify(page.items)) {
+      const old = listLayout(previous).textObject
+      const sameGeometry = old.length === layout.textObject.length && old.every((part, index) => {
+        const next = layout.textObject[index]
+        return part.width === next.width && part.yPosition === next.yPosition && part.xPosition === next.xPosition
+      })
+      if (sameGeometry) {
+        const changes = layout.textObject.filter((part, index) => part.content !== old[index].content)
+        if (!changes.length) {
+          lastPage = page
+          return
+        }
+        // Keep native list focus on refresh. A grid page turn needs only one rebuild.
+        if (page.items.length || changes.length === 1) {
+          let patched = true
+          for (const { containerID, containerName, content } of changes) {
+            if (superseded()) return
+            const update = new TextContainerUpgrade({ containerID, containerName, content })
+            if (!await host.textContainerUpgrade(update).catch(() => false)) {
+              patched = false
+              break
+            }
+          }
+          if (patched) {
+            if (!superseded()) lastPage = page
+            return
           }
         }
       }
-      if (superseded()) return
-      if (!reuse) await applyPage(host, layout)
-      const changed = !reuse || previous?.panel.title !== page.panel.title ||
-        previous.panel.label !== page.panel.label || JSON.stringify(previous.panel.scale) !== JSON.stringify(page.panel.scale)
-      if (useHeading && changed && !superseded()) {
-        const bytes = await headingBytes(page.panel)
-        if (!superseded()) await sendImage(host, heading, bytes)
-      }
-    } catch (failure) {
-      if (!useHeading) throw failure
-      if (superseded()) return
-      // Some hosts may reject mixed containers. Keep navigation available.
-      await applyPage(host, listLayout(page, false))
-      useHeading = false
     }
+    if (superseded()) return
+    await applyPage(host, layout)
     if (!superseded()) lastPage = page
   }
 
@@ -188,7 +186,7 @@ export function glasses(
 
   function refresh() {
     latest = current
-    void flush()
+    queueMicrotask(() => void flush())
   }
 
   function emitBack() {

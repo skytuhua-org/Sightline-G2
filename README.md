@@ -8,6 +8,10 @@ See US stocks, crypto and your IBKR portfolio on Even G2. Sightline draws up to 
 | --- | --- |
 | ![Portfolio value and P&L beside the native menu](docs/g2-home.png) | ![Zoom set to 24 bars with the cursor on 12 bars](docs/g2-zoom.png) |
 
+| Holdings | Quote |
+| --- | --- |
+| ![Native holdings list](docs/g2-holdings.png) | ![Native quote and average cost](docs/g2-quote.png) |
+
 Even Hub simulator captures with sample data. Swipe to move the outline and tap to choose. The left side shows the current setting until you confirm a new one. Double tap to go back one level. From Home, double tap or choose **Exit…** to open the exit prompt.
 
 ## Use just your iPhone and G2
@@ -16,7 +20,7 @@ For a phone-only IBKR snapshot without a manual CSV upload, see [Set up Sync fro
 
 1. Pair G2 in Even Realities 2.2.10 or later. Upload **Sightline.ehpk** in the [Even Hub portal](https://hub.evenrealities.com/login). If the portal assigns a different package ID, update app.json and rebuild using the Develop instructions below.
 2. For a private build use **Even Hub → Me → Apps → Private builds → Install** and launch from the phone. For the glasses menu, promote the build from Private to Beta in Builds. Add your Even account under Testing group, accept the email invite, check that your status is Active, then install under Beta tester. [Beta instructions](https://hub.evenrealities.com/docs/test/beta-testing)
-3. Under **Charts → US stocks**, enter a ticker like NVDA and tap the search icon. On G2, swipe to change symbols and tap for the chart menu. Swipe through the options and tap to select. Choose **Zoom** for 6, 12, 24 (default), 36 or 48 bars. Fewer bars give you wider candles. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.
+3. Under **Charts → US stocks**, enter a ticker like NVDA and tap the search icon. G2 opens a text quote by default. Swipe to change symbols and tap for the chart menu. Select **Show full chart** for a graphical chart or **Show fast quote** to return to text. Swipe through the options and tap to select. Choose **Zoom** for 6, 12, 24 (default), 36 or 48 bars. Fewer bars give you wider candles. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.
 4. In IBKR Mobile, save an English single-account Activity Statement as CSV with NAV, Open Positions, Financial Instrument Information and the Realized & Unrealized Performance Summary. In Sightline choose **Portfolio → Import IBKR statement** or **Paste statement text**. The portfolio reflects the statement period. Import a newer statement to update it. When local storage is available, Sightline keeps the parsed snapshot on this device until you clear it. [IBKR Mobile statements](https://www.ibkrguides.com/iphone/statements.htm)
 5. Swipe from the G2 overview to browse four holdings per page. Tap a highlighted holding to open its chart, then swipe to return. On your phone, tap a position to expand its details or tap **Chart** beside it. The public feed needs a recognizable US listing in USD. Opening a chart sends that ticker to the price provider.
 
@@ -42,7 +46,7 @@ Keep Even running. iOS can suspend updates when locked or backgrounded, especial
 2. Put the phone and computer on the same trusted Wi-Fi. Install Node.js 24 LTS from https://nodejs.org/ if needed.
 3. If using the prebuilt ZIP, extract it and double-click **Start Sightline.cmd** on Windows or run `node start.mjs --open` on macOS or Linux. Keep the terminal open. Use Chrome or Edge at the address printed in the terminal.
 4. Scan the pairing code with **Even Hub → Scan QR**. If you have several network adapters, choose the computer's Wi-Fi address below the code. Allow local network access and inbound TCP 8787 on the private network.
-5. For IBKR, follow the next section. To mirror TradingView, open your chart in a separate browser tab. On the Sightline desktop page select **TradingView → Share TradingView tab** and pick that chart tab. Keep Even Hub open on the phone. The glasses follow the shared chart, including drawings and indicators. For larger details, maximize the chart, hide side panels and increase browser zoom. Dark charts work best.
+5. For IBKR, follow the next section. To mirror TradingView, open your chart in a separate browser tab. On the Sightline desktop page select **TradingView → Share TradingView tab** and pick that chart tab. Keep Even Hub open on the phone. Choose **TradingView** on the phone or **TradingView tab** in the G2 menu to start viewing. The glasses follow the shared chart, including drawings and indicators. For larger details, maximize the chart, hide side panels and increase browser zoom. Dark charts work best.
 6. Change **Glasses view** during sharing to magnify the center, right edge or lower right. Hide the watchlist first to keep the price scale on the right edge.
 7. On the phone switch between **TradingView** and **Charts** while sharing. On G2 tap in a market chart, choose **TradingView tab** and tap the mirrored chart to return. Use **Stop sharing** on the desktop to end the stream. Press Ctrl+C in the terminal to end pairing. After a restart, refresh the desktop page and scan the new QR code.
 
@@ -76,9 +80,9 @@ Use Node 24. Run `npm ci`, `npm run package`, then `npm test`. The package scrip
 
 ### Checking the glasses display
 
-Native lists handle focus and scrolling on the G2. Each new menu uses a single 252 × 108 grayscale heading alongside native text. If the host rejects the mixed layout or the image update, menus fall back to native text and lists for the session. Loading messages, errors and price alerts use text only. Full charts and mirrored frames still use four image containers and skip identical tiles.
+G2 handles list focus and scrolling locally. Menus, portfolio stats, holdings, movers, market overview, quotes, errors and price alerts use native lists and text. Identical pages are skipped, and a changed heading or value can update in place. Opening a market starts in quote mode. Full charts, snapshots and mirrored tabs use four image containers and skip unchanged tiles while displayed.
 
-For a device check, navigate **Home → Charts**, tap the chart, then choose **Zoom**. Swipe past the active value and back, select **12 bars**, then reopen Zoom to check the applied value. Double tap back through the menus. Check that a portfolio refresh preserves focus when the list stays the same, and that reconnecting restores the display. The simulator can verify layout and bridge call counts, but Bluetooth latency requires a paired G2.
+For a device check, navigate **Home → Charts**, tap the quote, then choose **Zoom**. Swipe past the active value and back, select **12 bars**, then reopen Zoom to check the applied value. Double tap back through the menus. Check that a portfolio refresh preserves focus when the list stays the same, and that reconnecting restores the display. The simulator can verify layout and bridge call counts, but Bluetooth latency requires a paired G2.
 
 TradingView Lightweight Charts™  
 Copyright (с) 2025 TradingView, Inc. https://www.tradingview.com/

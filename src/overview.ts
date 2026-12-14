@@ -1,3 +1,4 @@
+import type { Choice } from './menu.ts'
 import { canvas, message } from './display.ts'
 import { stockHistory, type Candle } from './market.ts'
 import { chartSymbol, hasUSChart, type Holding } from './statement.ts'
@@ -40,43 +41,13 @@ function sparkline(ctx: CanvasRenderingContext2D, prices: number[], x: number, y
   ctx.stroke()
 }
 
-function overviewFrame(rows: Row[], index: number) {
-  const ctx = canvas().getContext('2d')!
-  ctx.fillStyle = 'black'
-  ctx.fillRect(0, 0, 576, 288)
-  ctx.fillStyle = 'white'
-  ctx.font = 'bold 21px sans-serif'
-  ctx.fillText('Market overview', 10, 26)
-  ctx.textAlign = 'right'
-  ctx.fillText('Daily change', 566, 26)
-  const height = rows.length === 2 ? 100 : 62
-  rows.forEach(({ symbol, quote }, i) => {
-    const top = 37 + i * height
-    const y = top + height / 2
-    if (i === index) {
-      ctx.fillStyle = 'white'
-      ctx.fillRect(1, top, 574, height - 3)
-    }
-    const ink = i === index ? 'black' : 'white'
-    ctx.fillStyle = ink
-    ctx.font = 'bold 25px sans-serif'
-    ctx.textAlign = 'left'
-    ctx.fillText(symbol, 10, y + 7, 112)
-    ctx.textAlign = 'right'
-    if (quote) {
-      sparkline(ctx, quote.prices, 134, y - 19, ink)
-      ctx.fillText(quote.close, 425, y + 7, 146)
-    }
-    ctx.fillText(quote?.change ?? 'Unavailable', 566, y + 7, 130)
-  })
-  return ctx.canvas
-}
-
-export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElement) => void, open: (symbol: string) => void) {
+export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElement) => void, open: (symbol: string) => void,
+                               showRows: (choices: Choice[]) => void) {
   let request: AbortController | undefined
   let timer: number
   let index = 0
   let rows: Row[] = []
+  let nextRefresh = 0
 
   function draw() {
     list.replaceChildren(...rows.map(({ symbol, quote }, i) => {
@@ -100,14 +71,16 @@ export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElemen
       button.onclick = () => { index = i; open(symbol) }
       return button
     }))
-    show(overviewFrame(rows, index))
+    showRows(rows.map(({ symbol, quote }, i) => [
+      symbol + '      ' + (quote ? quote.close + '      ' + quote.change : 'Unavailable'),
+      () => { index = i; open(symbol) }
+    ]))
   }
 
   function stop() {
     request?.abort()
     clearTimeout(timer)
     list.replaceChildren()
-    rows = []
   }
 
   async function load(symbols: string[]) {
@@ -124,6 +97,7 @@ export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElemen
     }))
     clearTimeout(timeout)
     if (request !== controller || (controller.signal.aborted && controller.signal.reason !== 'timeout')) return
+    nextRefresh = Date.now() + 60000
     rows = results
     draw()
     timer = window.setTimeout(() => load(symbols), 60000)
@@ -135,6 +109,14 @@ export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElemen
       stop()
       const symbols = overviewSymbols(holdings)
       index = Math.min(index, symbols.length - 1)
+      const remaining = nextRefresh - Date.now()
+      if (remaining > 0 && rows.length === symbols.length &&
+          rows.every((row, i) => row.quote && row.symbol === symbols[i])) {
+        draw()
+        timer = window.setTimeout(() => load(symbols), remaining)
+        return
+      }
+      rows = []
       list.textContent = 'Loading prices…'
       show(message('Market overview', 'Loading prices…'))
       void load(symbols)

@@ -1,9 +1,10 @@
+import type { MenuPage } from './menu.ts'
 import { parseFlex, syncFlex } from './flex.ts'
 import { canvas, message } from './display.ts'
 import { hasUSChart, parseStatement, type Amount, type Holding, type Portfolio } from './statement.ts'
 
 type Metric = [string, Amount, boolean?]
-type Render = (frame: HTMLCanvasElement, status: string) => void
+type Render = (frame: HTMLCanvasElement, status: string, stats?: MenuPage) => void
 export type Selection = { holding: Holding, account: string, fromMovers?: boolean }
 const el = (id: string) => document.getElementById(id)!
 
@@ -202,7 +203,17 @@ export function portfolio(render: Render, open: (selection: Selection) => void) 
   function draw() {
     if (!current || !active) return
     const status = current.period ? 'IBKR statement · ' + current.period : 'IBKR · ' + current.currency + ' · ' + account.selectedOptions[0].text
-    render(frame(current, page), status)
+    const pages = statsPageCount(current)
+    const stats: MenuPage = {
+      items: [],
+      panel: {
+        label: 'Portfolio ' + (Math.min(page, pages - 1) + 1) + '/' + pages,
+        title: current.currency + '    ' + current.holdings.length + ' positions',
+        rows: metrics(current).slice(page * 6, page * 6 + 6).map(item => [item[0], format(item)]),
+        footer: (current.period ?? 'Updated ' + new Date(current.asOf).toLocaleTimeString()) + '   ·   Tap for menu'
+      }
+    }
+    render(frame(current, page), status, stats)
   }
 
   function show(data: Portfolio) {

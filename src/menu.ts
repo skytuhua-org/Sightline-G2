@@ -6,7 +6,8 @@ export interface Panel {
   label: string
   title: string
   rows: MenuRow[]
-  scale?: { index: number, count: number }
+  wide?: boolean
+  footer?: string
 }
 export interface MenuPage {
   panel: Panel
@@ -66,7 +67,7 @@ export function glassMenu(show: (page: MenuPage) => void) {
     panel = heading
     if (more || offset) {
       const range = (offset + 1) + '–' + end + ' / ' + options.length
-      panel = { ...heading, rows: [['Showing', range], ...heading.rows.slice(1)] }
+      panel = heading.wide ? { ...heading, title: range } : { ...heading, rows: [['Showing', range], ...heading.rows.slice(1)] }
     }
     goBack = offset ? () => open(heading, options, back, backLabel, offset - 18) : back
     choices = options.slice(offset, end)

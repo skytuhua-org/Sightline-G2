@@ -1,4 +1,5 @@
-import { canvas, message } from './display.ts'
+import type { Choice } from './menu.ts'
+import { message } from './display.ts'
 import { stockHistory } from './market.ts'
 import { chartSymbol, hasUSChart, type Holding, type Portfolio } from './statement.ts'
 
@@ -127,46 +128,9 @@ export function renderMovers(container: HTMLElement, movers: Movers, onSelect: (
   })
 }
 
-export function moversFrame({ since, rows, note, more }: Movers, index = 0) {
-  if (more && index === rows.length) return message('Check more holdings', 'Tap to include the next group')
-  if (!rows.length) return message('Movers', note)
-  const ctx = canvas().getContext('2d')!
-  ctx.fillStyle = 'black'
-  ctx.fillRect(0, 0, 576, 288)
-  ctx.fillStyle = 'white'
-  ctx.font = 'bold 23px sans-serif'
-  ctx.fillText('Movers since ' + since, 10, 27)
-  ctx.textAlign = 'right'
-  ctx.fillText(more ? 'Swipe for more' : 'Price change', 566, 27)
-  const start = Math.floor(index / 4) * 4
-  rows.slice(start, start + 4).forEach((row, offset) => {
-    const y = 38 + offset * 53
-    const selected = start + offset === index
-    if (selected) {
-      ctx.fillStyle = 'white'
-      ctx.fillRect(1, y, 574, 51)
-    }
-    ctx.fillStyle = selected ? 'black' : 'white'
-    ctx.textAlign = 'left'
-    ctx.font = 'bold 25px sans-serif'
-    ctx.fillText(row.holding.symbol, 10, y + 34, 171)
-    ctx.textAlign = 'right'
-    ctx.fillText(change.format(row.percent) + '%', 566, y + 34, 165)
-    ctx.fillText(dollars.format(row.close), 388, y + 23, 192)
-    ctx.font = '19px sans-serif'
-    ctx.fillText(row.date, 388, y + 44)
-  })
-  ctx.fillStyle = 'white'
-  ctx.font = '20px sans-serif'
-  ctx.textAlign = 'left'
-  ctx.fillText(`${index + 1} / ${rows.length}` + (note ? ' · Partial results' : ''), 10, 277)
-  ctx.textAlign = 'right'
-  ctx.fillText('Tap for chart', 566, 277)
-  return ctx.canvas
-}
-
 export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) => void,
-                           open: (holding: Holding) => void) {
+                           open: (holding: Holding) => void,
+                           showRows: (title: string, choices: Choice[]) => void) {
   let portfolio: Portfolio | undefined
   let data: Movers | undefined
   let index = 0
@@ -188,7 +152,13 @@ export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) =
       more.onclick = () => select(data!.rows.length)
       list.append(more)
     }
-    show(moversFrame(data, index))
+    const choices: Choice[] = data.rows.map((row, i) => [
+      row.holding.symbol + '    ' + change.format(row.percent) + '%    ' + dollars.format(row.close) + '    ' + row.date,
+      () => select(i)
+    ])
+    if (data.more) choices.push(['Check more holdings', () => select(data!.rows.length)])
+    if (choices.length) showRows('Since ' + data.since + (data.note ? ' · Partial' : ''), choices)
+    else show(message('Movers', data.note))
   }
 
   async function load() {
@@ -244,7 +214,7 @@ export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) =
       const length = data.rows.length + (data.more ? 1 : 0)
       if (!length) return
       index = (index + length + action) % length
-      show(moversFrame(data, index))
+      draw()
     }
   }
 }

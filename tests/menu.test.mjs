@@ -72,17 +72,18 @@ test('portfolio separates a signed change from cash and supports missing data', 
   assert.match(portfolioPanel().rows[1][0], /Sync/)
 })
 
-test('hybrid and text-only menus fit G2 geometry, stacking and event limits', () => {
-  for (const withImage of [true, false]) {
-    const rows = [['Day P&L', '0'], ['Unrealized', '0'], ['Cash', '$0']]
-    const page = listLayout({ panel: { ...panel, rows }, items: ['Stock', 'Back'] }, withImage)
-    const parts = [...page.textObject, ...page.listObject, ...page.imageObject]
+test('native menus, wide lists and grids fit G2 geometry, stacking and event limits', () => {
+  const rows = [['Day P&L', '0'], ['Unrealized', '0'], ['Cash', '$0']]
+  for (const wide of [true, false, undefined]) {
+    const grid = wide === undefined
+    const page = listLayout({ panel: { ...panel, wide, rows: grid ? rows.concat(rows) : rows }, items: grid ? [] : ['Stock', 'Back'] })
+    const parts = [...page.textObject, ...page.listObject]
     assert.equal(parts.length, page.containerTotalNum)
     assert.ok(parts.length <= 12 && page.textObject.length <= 8)
-    assert.equal(page.imageObject.length, Number(withImage))
+    assert.equal(page.imageObject, undefined)
     assert.equal(new Set(parts.map(p => p.zOrderIndex)).size, parts.length)
     assert.equal(new Set(parts.map(p => p.containerID)).size, parts.length)
-    assert.deepEqual(parts.filter(p => p.isEventCapture), page.listObject)
+    assert.deepEqual(parts.filter(p => p.isEventCapture), grid ? [parts[0]] : page.listObject)
     for (const part of parts) {
       assert.ok(part.xPosition + part.width <= 576 && part.yPosition + part.height <= 288)
     }
