@@ -5,7 +5,6 @@ import './alerts.css'
 import { mountAlerts, type PriceAlert } from './alerts.ts'
 import { createFavorites, type Favorite } from './favorites.ts'
 import { indicatorData, indicators, type Indicator } from './indicators.ts'
-import { holdingBasis } from './basis.ts'
 import { intervals, stockHistory, type Candle } from './market.ts'
 import {
   barSizes, chartPeriods, findBarSizeSpec, findPeriodSpec, minZoomBars,
@@ -38,8 +37,6 @@ const zoomOutBtn = element<HTMLButtonElement>('zoomOut')
 const zoomInBtn = element<HTMLButtonElement>('zoomIn')
 const zoomBadge = element('zoomBadge')
 const indicatorSelect = element<HTMLSelectElement>('indicator')
-const basisToggle = element<HTMLInputElement>('basis')
-basisToggle.onchange = redrawChart
 const indicatorNames = { none: 'Off', sma: 'SMA 20', rsi: 'RSI 14', volume: 'Volume' }
 let indicator: Indicator = 'none'
 for (const key of indicators) indicatorSelect.add(new Option(indicatorNames[key], key))
@@ -434,8 +431,8 @@ function goBack(): void {
     case 'options': return openMenu()
     case 'quote':
       if (leaving === 'chart') return redrawChart()
-      return returnToView()
-    case 'chart': return returnToView()
+      return redraw ? redrawChart() : returnToView()
+    case 'chart': return redraw ? redrawChart() : returnToView()
   }
 }
 
@@ -564,9 +561,6 @@ function openMenu() {
       chooseSetting('Indicator', indicatorNames[indicator], choices)
     }])
     options.push([style === 'line' ? 'Show candles' : 'Show line', toggleStyle])
-    if (holdingBasis(selected?.holding) !== undefined) {
-      options.push([basisToggle.checked ? 'Hide average cost' : 'Show average cost', () => basisToggle.click()])
-    }
   } else {
     const current = currentMarket()
     if (!element('favorite').hidden) {
@@ -775,7 +769,6 @@ function selectMarket(refreshOnly = false) {
   cancelMarket()
   searchStatus.textContent = ''
   const holding = selected?.holding
-  element('basisToggle').hidden = holdingBasis(holding) === undefined
   element('swipeHint').textContent = 'Next or previous quote'
   element('tapHint').textContent = 'Options · Hold for Home'
   const market = symbol.value
@@ -851,8 +844,6 @@ function selectMarket(refreshOnly = false) {
       if (controller.signal.aborted) return
       const { bars } = result
       loadedHistoryCount = bars.length
-      const average = holdingBasis(holding)
-      element('basisToggle').hidden = average === undefined
       saveChart()
       error.textContent = ''
       const last = bars[bars.length - 1]
@@ -863,11 +854,10 @@ function selectMarket(refreshOnly = false) {
         const cap = periodCap(bars.length)
         syncZoomControls(bars.length)
         const headerPeriod = count < cap ? `${currentPeriod} · ${label} (${count}b)` : `${currentPeriod} · ${label}`
-        const basis = basisToggle.checked ? average : undefined
         if (graphical()) {
           render(cachedChartFrame({
             bars, market, period: headerPeriod, minutes: period, style, count,
-            currency: holding?.currency, indicator, basis
+            currency: holding?.currency, indicator
           }), status, true)
         } else {
           const { price, percent, precision } = quote(bars, holding?.currency, period)
@@ -877,7 +867,6 @@ function selectMarket(refreshOnly = false) {
             ['High', last.high.toFixed(precision)], ['Low', last.low.toFixed(precision)],
             ['Open', last.open.toFixed(precision)]
           ]
-          if (basis !== undefined) rows.push(['Average cost', basis.toFixed(precision)])
           if (study) rows.push(['Indicator', study])
           history = { items: [], panel: {
             label: `${market}  ${currentPeriod} · ${label}`, title: price + '    ' + percent, rows,
@@ -886,7 +875,7 @@ function selectMarket(refreshOnly = false) {
           render(undefined, status, true, history)
           displayQuote()
         }
-        showPhoneChart(bars, count, basis)
+        showPhoneChart(bars, count)
         showBar(last)
       }
       redraw()
@@ -906,7 +895,7 @@ function selectMarket(refreshOnly = false) {
       }
     }
   }
-  function showPhoneChart(bars: Candle[], count: number, basis?: number) {
+  function showPhoneChart(bars: Candle[], count: number) {
     screen.hidden = true
     element('native').hidden = false
     const { price, percent, change } = quote(bars, holding?.currency, period)
@@ -914,13 +903,14 @@ function selectMarket(refreshOnly = false) {
     element('fullSymbol').textContent = market
     element('change').textContent = `${percent} in ${label} · ${currentPeriod}`
     element('change').className = change < 0 ? 'loss' : change > 0 ? 'gain' : ''
-    phoneChart = plot(element('plot'), bars, label, style, false, count, indicator, basis, period)
+    phoneChart = plot(element('plot'), bars, label, style, false, count, indicator, period)
   }
   void load()
 }
 
 function setMode(value: string) {
   if (value === 'movers' && !dashboard.statement) value = 'portfolio'
+  nav.dismissOptions()
   menu.close()
   showAlerts(false)
   element('favorite').hidden = true

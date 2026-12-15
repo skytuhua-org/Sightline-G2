@@ -100,9 +100,10 @@ module.exports = async function checkBackPaths({ page, items, choose, back, send
     await chart(back)
     if (source === 'Holdings') {
       for (const [name, value] of [
-        ['Time period', '1Y · 1 year'], ['Zoom in'], ['Zoom out'], ['Bar size', '1W · 1 week'], ['Indicator', 'SMA 20'],
+        ['Time period', '1M · 1 month'], ['Time period', '5Y · 5 years'],
+        ['Zoom in'], ['Zoom out'], ['Bar size', '1W · 1 week'], ['Indicator', 'SMA 20'],
         ['Indicator', 'RSI 14'], ['Indicator', 'Volume'], ['Indicator', 'Off'],
-        ['Show line'], ['Show candles'], ['Hide average cost'], ['Show average cost']
+        ['Show line'], ['Show candles']
       ]) {
         await tap()
         if (value) await choose(name)

@@ -478,9 +478,10 @@ try {
   const holdingQuote = await waitForScreen(mark, firstSymbol + ' quote', screen =>
     textJoin(screen).startsWith(firstSymbol + '  5D · 15M'))
   const quoteRows = textJoin(holdingQuote)
-  for (const row of ['High', 'Low', 'Open', 'Average cost', 'Historical']) {
+  for (const row of ['High', 'Low', 'Open', 'Historical']) {
     if (!quoteRows.includes(row)) throw Error('Holding quote is missing ' + row)
   }
+  if (quoteRows.includes('Average cost')) throw Error('Holding quote must not display removed Average cost row')
   if (!/\+\d+\.\d{2}%|-\d+\.\d{2}%/.test(quoteRows)) throw Error('Holding quote is missing a signed percent')
   await step('04-holding-quote')
 

@@ -143,8 +143,8 @@ async function check() {
     assert.ok(checkboxBox.width >= 20 && checkboxBox.height >= 20, 'checkbox visual control is too small')
     await assertTargetHeights(page, '#flex summary, #prices summary, #voice summary, #addPosition summary')
     await page.locator('.position button').first().click()
-    await page.waitForSelector('#basisToggle:not([hidden])')
-    await assertTargetHeights(page, '#basisToggle')
+    await page.waitForSelector('#market:not([hidden])')
+    assert.equal(await page.locator('#basisToggle, #basis').count(), 0)
 
     // Alert announcements use a persistent exposed live region, expose their dismiss
     // action, and restore focus instead of dropping keyboard users back to <body>.
@@ -183,7 +183,7 @@ async function check() {
     assert.match(footer, /Copyright \(c\) 2025 TradingView, Inc\./)
     assert.equal(await staticPage.locator('footer a[href="https://github.com/skytuhua-org/Sightline-G2/issues"]').count(), 1)
     assert.equal(await staticPage.locator('#flexToken').getAttribute('inputmode'), null)
-    assert.equal((await staticPage.locator('#basisToggle').textContent()).trim(), 'Average cost')
+    assert.equal(await staticPage.locator('#basisToggle, #basis').count(), 0)
     assert.equal(await staticPage.locator('#query').getAttribute('aria-label'), 'US stock or ETF')
     assert.equal(await staticPage.locator('#query').getAttribute('placeholder'), 'Search US stock or ETF…')
     assert.equal(await staticPage.locator('#priceStatus').getAttribute('role'), null, 'changing quote detail must not be one continuous live region')

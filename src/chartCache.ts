@@ -4,14 +4,14 @@ import { chartFrame } from './display.ts'
 
 export function chartCacheKey(input: {
   bars: Candle[], market: string, period: string, minutes: number, style: string, count: number,
-  currency?: string, indicator: Indicator, basis?: number
+  currency?: string, indicator: Indicator
 }) {
   const bars = input.bars.map(bar =>
     [bar.time, bar.open, bar.high, bar.low, bar.close, bar.volume ?? ''].join(',')
   ).join(';')
   return JSON.stringify([
     input.market, input.period, input.minutes, input.style, input.count,
-    input.currency ?? '', input.indicator, input.basis ?? '', bars
+    input.currency ?? '', input.indicator, bars
   ])
 }
 
@@ -27,7 +27,7 @@ export function cachedChartFrame(input: Parameters<typeof chartCacheKey>[0]) {
     return cached
   }
   const frame = chartFrame(input.bars, input.market, input.period, input.minutes, input.style,
-    input.count, input.currency, input.indicator, input.basis)
+    input.count, input.currency, input.indicator)
   chartFrames.set(key, frame)
   while (chartFrames.size > 4) chartFrames.delete(chartFrames.keys().next().value!)
   return frame

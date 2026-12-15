@@ -2,7 +2,6 @@ import {
   createChart, createTextWatermark, CandlestickSeries, HistogramSeries, LineSeries, LineStyle,
   ColorType, type IChartApi, type PriceFormatBuiltIn, type Time
 } from 'lightweight-charts'
-import { addBasis } from './basis.ts'
 import { indicatorData, type Indicator } from './indicators.ts'
 import type { Candle } from './market.ts'
 
@@ -64,7 +63,7 @@ export function quote(data: Candle[], currency = 'USD', minutes = 0) {
 
 export function chartFrame(
   data: Candle[], market: string, period: string, minutes: number, style: string, count: number, currency = 'USD',
-  indicator: Indicator = 'none', basis?: number
+  indicator: Indicator = 'none'
 ) {
   const ctx = blank()
   const { price, percent } = quote(data, currency, minutes)
@@ -81,7 +80,7 @@ export function chartFrame(
   container.className = 'offscreen-chart'
   document.body.append(container)
   try {
-    const chart = plot(container, data, period, style, true, count, indicator, basis, minutes)
+    const chart = plot(container, data, period, style, true, count, indicator, minutes)
     try {
       ctx.drawImage(chart.takeScreenshot(), 0, 36, 576, 252)
     } finally {
@@ -95,7 +94,7 @@ export function chartFrame(
 
 export function plot(
   container: HTMLElement, history: Candle[], period: string, style: string, glasses = false,
-  count = history.length, indicator: Indicator = 'none', basis?: number, minutes = 15
+  count = history.length, indicator: Indicator = 'none', minutes = 15
 ) {
   const { precision } = quote(history, 'USD', minutes)
   const visibleSlice = history.slice(-count)
@@ -139,7 +138,6 @@ export function plot(
     if (style === 'line') {
       const series = chart.addSeries(LineSeries, { ...common, color: up, lineWidth: glasses ? (dense ? 2 : 3) : 2 })
       series.setData(seriesBars.map(bar => ({ time: bar.time, value: bar.close })))
-      if (basis !== undefined) addBasis(series, basis, glasses)
     } else {
       const series = chart.addSeries(CandlestickSeries, {
         ...common,
@@ -152,7 +150,6 @@ export function plot(
         wickDownColor: down
       })
       series.setData(seriesBars)
-      if (basis !== undefined) addBasis(series, basis, glasses)
     }
     if (indicator !== 'none') {
       addIndicator(chart, history, glasses ? count : history.length, indicator, priceFormat, glasses)

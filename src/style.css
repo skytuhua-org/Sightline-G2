@@ -400,20 +400,6 @@ header { min-height: 56px; flex-wrap: wrap; padding-block: 10px 8px }
   padding: 14px;
 }
 #market label { min-width: 0 }
-#market #basisToggle {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  font-size: 14px;
-  font-weight: 540;
-  color: #0f172a;
-  padding: 4px 0 0;
-  border-top: 1px solid var(--divider);
-  padding-top: 10px;
-}
-#basis { width: 20px; height: 20px; accent-color: #0f172a; margin: 0 }
 #portfolio { width: 100%; min-width: 0; font-variant-numeric: tabular-nums }
 #overview, #movers { width: 100%; font-variant-numeric: tabular-nums }
 #overview > p { margin-bottom: 10px }

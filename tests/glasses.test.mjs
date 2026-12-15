@@ -238,6 +238,13 @@ test('one double tap delivered through list and system events only goes back onc
   assert.deepEqual(images, [])
 })
 
+test('bundled listEvent without eventType plus sysEvent DOUBLE_CLICK_EVENT emits back instead of select(0)', async t => {
+  const { host, actions } = setup(t)
+  await drain()
+  host.emit({ listEvent: { currentSelectItemIndex: 0 }, sysEvent: { eventType: Event.DOUBLE_CLICK_EVENT } })
+  assert.deepEqual(actions, ['back'])
+})
+
 test('foreground and reconnect redraw the current menu without sending navigation gestures', async t => {
   const { host, actions, layouts, images, display } = setup(t)
   await drain()

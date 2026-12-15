@@ -51,3 +51,17 @@ test('hold discards the old branch and exit cancellation returns to its caller',
   assert.equal(nav.back(), 'portfolio')
   assert.equal(nav.back(), 'portfolio')
 })
+
+test('duplicate screen pushes do not create phantom back steps and dismissOptions clears nested option layers', () => {
+  const nav = navigation()
+  nav.reset('home', 'holdings', 'quote', 'chart')
+  nav.push('chart')
+  nav.push('options')
+  nav.push('options')
+  nav.push('setting')
+  nav.push('setting')
+  nav.dismissOptions()
+  assert.equal(nav.screen, 'chart')
+  assert.equal(nav.back(), 'quote')
+  assert.equal(nav.back(), 'holdings')
+})

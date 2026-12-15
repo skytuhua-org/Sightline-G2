@@ -7,11 +7,14 @@ export function navigation() {
   const path: { screen: Screen, offset: number }[] = [{ screen: 'portfolio', offset: 0 }]
   const current = () => path[path.length - 1]
   function push(screen: Screen) {
+    if (current().screen === screen) return
     path.push({ screen, offset: 0 })
   }
   function dismissOptions() {
-    if (current().screen === 'setting') path.pop()
-    if (current().screen === 'options') path.pop()
+    while (current().screen === 'setting' || current().screen === 'options') {
+      if (path.length <= 1) break
+      path.pop()
+    }
   }
   return {
     get screen() { return current().screen },

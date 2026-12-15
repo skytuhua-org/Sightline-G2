@@ -296,14 +296,19 @@ export function glasses(
         return
       }
       if (!active) return
+      const allTypes = [event.listEvent?.eventType, ...inputs.map(input => input.eventType)]
+      if (allTypes.includes(Event.DOUBLE_CLICK_EVENT)) {
+        emitBack()
+        return
+      }
+      if (allTypes.includes(Event.LONG_PRESS_EVENT)) {
+        gesture('hold')
+        return
+      }
       if (event.listEvent) {
         const type = event.listEvent.eventType ?? Event.CLICK_EVENT
         if (type === Event.CLICK_EVENT) {
           gesture({ select: event.listEvent.currentSelectItemIndex ?? 0 })
-        } else if (type === Event.DOUBLE_CLICK_EVENT) {
-          emitBack()
-        } else if (type === Event.LONG_PRESS_EVENT) {
-          gesture('hold')
         }
         return
       }
