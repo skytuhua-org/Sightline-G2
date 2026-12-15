@@ -238,28 +238,19 @@ const output = glasses((status, ready) => {
   }
   if (action === 'back') {
     if (menu.active) return menu.back()
-    if (nav.screen === 'portfolio') return confirmExit()
+    if (nav.screen === 'home') return confirmExit()
     return goBack()
   }
   if (menu.active) return menu.navigate(action)
   if (mode === 'image' && action === 'tap') return openHomeMenu()
   if (mode === 'overview') return overview.gesture(action)
   if (mode === 'movers') return movers.gesture(action)
-  if (mode !== 'market' && mode !== 'portfolio') return
+  if (mode !== 'market') return
   query.value = ''
-  if (action === 'tap' && mode === 'portfolio') return openHomeMenu()
-  if (action === 'tap' && mode === 'market') {
+  if (action === 'tap') {
     nav.push('options')
     return openMenu()
   }
-  if (mode === 'portfolio') {
-    if (dashboard.gesture(action) === 'holdings') {
-      nav.push('holdings')
-      openHoldings()
-    }
-    return
-  }
-  if (action === 'tap') return
   // Keep the list's order, even after the phone has switched to chart mode.
   if (nav.contains('overview')) return overview.nextQuote(action)
   if (selected?.fromMovers) return movers.nextQuote(action)
@@ -416,9 +407,6 @@ function saveChart() {
 function goBack(): void {
   const leaving = nav.screen
   switch (nav.back()) {
-    case 'portfolio':
-      if (mode !== 'portfolio') return setMode('portfolio')
-      return returnToView()
     case 'home': return showHome()
     case 'holdings':
       if (mode !== 'portfolio') setMode('portfolio')
@@ -509,7 +497,6 @@ function openFavorites(offset = 0) {
 }
 
 function openHomeMenu() {
-  // Hold is a shortcut. Back from Home always returns to portfolio stats.
   nav.reset('home')
   showHome()
 }
@@ -531,7 +518,7 @@ function showHome() {
     options.push(['Add holding (voice)', () => { nav.push('setting'); g2Voice.startVoiceHolding() }])
   }
   options.push(['Exit…', confirmExit])
-  menu.open(portfolioPanel(data), options, goBack)
+  menu.open(portfolioPanel(data), options, confirmExit)
 }
 
 function openMenu() {
@@ -720,7 +707,7 @@ function render(frame: HTMLCanvasElement | undefined, status: string, marketChar
   if (frame) preview(screen, frame)
   if (element('status').textContent !== status) element('status').textContent = status
   lastFrame = native ?? frame
-  if (mode === 'portfolio' && nav.screen !== 'portfolio') {
+  if (mode === 'portfolio') {
     // Refresh the open native list in place. Do not push navigation history or
     // touch a quote/chart screen; glasses.ts patches unchanged geometry when possible.
     if (nav.screen === 'home' && menu.active) showHome()

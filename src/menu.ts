@@ -47,7 +47,7 @@ export function portfolioPanel(data?: Portfolio): Panel {
     }
   }
   return {
-    label: data.period && /^\d{4}-\d{2}-\d{2}$/.test(data.period) ? 'As of ' + data.period : 'Portfolio',
+    label: data.period && /^\d{4}-\d{2}-\d{2}$/.test(data.period) ? 'As of ' + data.period : (data.source?.label || 'Portfolio'),
     title: data.net == null ? data.currency : prefix + money(data.net, false, false),
     rows
   }

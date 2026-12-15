@@ -36,6 +36,7 @@ async function check() {
           const { method, data } = JSON.parse(request)
           if (method === 'createStartUpPageContainer' || method === 'rebuildPageContainer') {
             window.g2Title = data.textObject?.[0]?.content ?? ''
+            window.g2Texts = (data.textObject ?? []).map(t => t.content).join(' ')
             window.g2Items = data.listObject?.[0]?.itemContainer?.itemName ?? []
           }
           return method === 'createStartUpPageContainer' || method === 'updateImageRawData' ? 0 : true
@@ -62,14 +63,10 @@ async function check() {
       assert.equal((await page.textContent('#clearStatement')).trim(), 'Clear portfolio')
     }
 
-    // The first-run empty state stays concise; the broker/format matrix is behind disclosure.
+    // The first-run empty state opens directly on Home with broker-neutral copy.
     await page.waitForFunction(() => window.g2Items?.length && window.EvenAppBridge)
-    await page.evaluate(() => window.EvenAppBridge.handleEvenHubEventChanged({
-      type: 'listEvent', jsonData: { eventType: 3, currentSelectItemIndex: 0 }
-    }))
-    await page.waitForFunction(() => window.g2Title && /portfolio/i.test(window.g2Title))
-    assert.match(await page.evaluate(() => window.g2Title), /^No portfolio yet/i)
-    assert.doesNotMatch(await page.evaluate(() => window.g2Title), /IBKR/i)
+    assert.match(await page.evaluate(() => window.g2Texts), /No portfolio/i)
+    assert.doesNotMatch(await page.evaluate(() => window.g2Texts), /IBKR/i)
     const help = page.locator('#importHelp')
     const formats = page.locator('#supportedFormats')
     assert.equal(await formats.evaluate(node => node.open), false)
@@ -146,12 +143,8 @@ async function check() {
     assert.equal(await page.locator('.position button').first().isEnabled(), true)
     assert.equal(await page.evaluate(() => localStorage.getItem('sightline.portfolio.v1')), null)
 
-    // Returning from Home to portfolio stats carries the exact source label onto the native glasses page.
-    await page.waitForTimeout(320)
-    await page.evaluate(() => window.EvenAppBridge.handleEvenHubEventChanged({
-      type: 'listEvent', jsonData: { eventType: 3, currentSelectItemIndex: 0 }
-    }))
-    await page.waitForFunction(() => /Fidelity positions/i.test(window.g2Title || ''))
+    // Home carries the imported portfolio directly on G2 without a separate stats screen.
+    await page.waitForFunction(() => window.g2Items?.includes('Holdings'))
 
     await page.check('#rememberPortfolio')
     let stored = await page.evaluate(() => JSON.parse(localStorage.getItem('sightline.portfolio.v1')))
@@ -252,10 +245,7 @@ async function check() {
       '{"period":"2026-12-11","currency":7,"holdings":[],"net":null,"daily":null,"unrealized":null,"realized":null,"cash":null,"buyingPower":null,"available":null,"excess":null,"margin":null}'))
     await page.reload()
     await page.waitForFunction(() => window.g2Items?.length && window.EvenAppBridge)
-    await page.evaluate(() => window.EvenAppBridge.handleEvenHubEventChanged({
-      type: 'listEvent', jsonData: { eventType: 3, currentSelectItemIndex: 0 }
-    }))
-    await page.waitForFunction(() => window.g2Title && /No portfolio/i.test(window.g2Title))
+    assert.match(await page.evaluate(() => window.g2Texts), /No portfolio/i)
     assert.equal(await page.locator('#positions .position').count(), 0)
 
     // Persistence failure is visible but does not discard the successfully imported in-memory portfolio.

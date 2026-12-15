@@ -588,15 +588,6 @@ export function portfolio(
     prefillHolding: (symbol: string, latestPrice?: number) => addController.prefill(symbol, latestPrice),
     get current() { return current ?? statement },
     get statement() { return statement },
-    start() { active = true; refresh() },
-    gesture(action: 'tap' | number) {
-      if (!current || action === 'tap') return
-      const count = statsPageCount(current)
-      const next = page + action
-      // A list is a separate screen. Leave the previous stats page intact.
-      if (current.holdings.length && (next < 0 || next >= count)) return 'holdings'
-      page = (next + count) % count
-      draw()
-    }
+    start() { active = true; refresh() }
   }
 }

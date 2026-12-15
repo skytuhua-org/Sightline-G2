@@ -717,66 +717,17 @@ try {
   await input('double_click')
   await waitForScreen(mark, 'Home after period/zoom check', homeScreen)
 
-  // ---- Portfolio stats: Back from Home lands on the paged metrics screen.
+  // ---- Back at Home asks for exit confirmation directly (no redundant standalone portfolio screen); Back again restores Home.
   mark = await probeMark()
   await input('double_click')
-  const stats1 = await waitForScreen(mark, 'portfolio stats page 1', screen =>
-    screen.items.length === 0 && /IBKR ACTIVITY STATEMENT 1\/2/.test(textJoin(screen)))
-  const statsOneRows = ['Net liquidation\n25,350.00', 'Daily P&L\n+12.50', 'Unrealized P&L\n+2,100.00',
-    'Realized P&L\n+14.00', 'Cash\n3,000.00', 'Buying power\n1,200.00']
-  for (const row of statsOneRows) {
-    if (![...stats1.texts.values()].includes(row)) throw Error('Stats page 1 is missing row: ' + JSON.stringify(row))
-  }
-  if (!textJoin(stats1).includes('USD') || !textJoin(stats1).includes('21 positions')) {
-    throw Error('Stats title is missing currency/positions')
-  }
-  await step('27-stats-page1')
-  mark = await probeMark()
-  await input('down')
-  const stats2 = await waitForScreen(mark, 'portfolio stats page 2', screen =>
-    screen.items.length === 0 && /IBKR ACTIVITY STATEMENT 2\/2/.test(textJoin(screen)))
-  for (const row of ['Available\n56.00', 'Excess liquidity\n1.00', 'Maint. margin\n2.00']) {
-    if (![...stats2.texts.values()].includes(row)) throw Error('Stats page 2 is missing row: ' + JSON.stringify(row))
-  }
-  const stats2shot = await step('28-stats-page2')
-  mark = await probeMark()
-  await input('up')
-  await waitForScreen(mark, 'portfolio stats page 1 restoration', screen =>
-    screen.items.length === 0 && /IBKR ACTIVITY STATEMENT 1\/2/.test(textJoin(screen)))
-
-  // ---- Swiping past the last stats page opens Holdings directly.
-  mark = await probeMark()
-  await input('down')
-  await input('down')
-  await waitForScreen(mark, 'Holdings via stats swipe', screen =>
-    screen.items.length === 20 && screen.items.at(-1) === moreRow && textJoin(screen).includes('HOLDINGS'))
-  await step('29-holdings-via-stats-swipe')
-
-  // ---- Back returns to the stats page at its preserved position (page 2).
-  mark = await probeMark()
-  await input('double_click')
-  await waitForScreen(mark, 'stats restoration after Holdings', screen =>
-    screen.items.length === 0 && /IBKR ACTIVITY STATEMENT 2\/2/.test(textJoin(screen)))
-  const statsRestoredShot = await step('30-stats-restored')
-  if (statsRestoredShot.hash !== stats2shot.hash) throw Error('Stats framebuffer changed across Holdings detour')
-
-  // ---- Back at the root asks for exit confirmation; Back again restores stats.
-  mark = await probeMark()
-  await input('double_click')
-  const exitFromStats = await waitForScreen(mark, 'exit confirmation from stats', screen =>
+  const exitFromHome = await waitForScreen(mark, 'exit confirmation from Home double tap', screen =>
     JSON.stringify(screen.items) === JSON.stringify(['Cancel', 'Confirm exit']))
-  if (!textJoin(exitFromStats).includes('Exit app?')) throw Error('Exit confirmation is missing its prompt')
-  await step('31-exit-from-stats')
+  if (!textJoin(exitFromHome).includes('Exit app?')) throw Error('Exit confirmation is missing its prompt')
+  await step('27-exit-from-home')
   mark = await probeMark()
   await input('double_click')
-  await waitForScreen(mark, 'stats restoration after exit cancel', screen =>
-    screen.items.length === 0 && /IBKR ACTIVITY STATEMENT 2\/2/.test(textJoin(screen)))
-
-  // ---- Tap on the stats screen opens the Home menu.
-  mark = await probeMark()
-  await input('click')
-  await waitForScreen(mark, 'Home after stats tap', homeScreen)
-  await step('32-home-after-stats')
+  await waitForScreen(mark, 'Home restoration after exit cancel', homeScreen)
+  await step('28-home-after-exit-back')
 
   // ---- Hold is a Home shortcut from deep inside a quote.
   mark = await probeMark()

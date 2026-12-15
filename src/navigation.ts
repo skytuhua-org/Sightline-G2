@@ -1,10 +1,10 @@
 // Only screens go into history. Swiping symbols, refreshing prices and
 // applying a setting update the current screen without adding a Back step.
-export type Screen = 'portfolio' | 'home' | 'holdings' | 'favorites' | 'movers' |
+export type Screen = 'home' | 'holdings' | 'favorites' | 'movers' |
   'overview' | 'quote' | 'chart' | 'options' | 'setting' | 'exit' | 'snapshot'
 
 export function navigation() {
-  const path: { screen: Screen, offset: number }[] = [{ screen: 'portfolio', offset: 0 }]
+  const path: { screen: Screen, offset: number }[] = [{ screen: 'home', offset: 0 }]
   const current = () => path[path.length - 1]
   function push(screen: Screen) {
     if (current().screen === screen) return

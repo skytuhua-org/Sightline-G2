@@ -49,12 +49,15 @@ async function test() {
       assert.equal(await page.inputValue('#flexToken'), '')
     }
     await sync()
-    // Returning to an empty portfolio during the first sync must not cancel it.
+    // Opening and cancelling exit from Home during the first sync must not cancel it.
     await page.waitForFunction(() => window.g2Title && window.EvenAppBridge)
     await page.evaluate(() => window.EvenAppBridge.handleEvenHubEventChanged({
       type: 'listEvent', jsonData: { eventType: 3, currentSelectItemIndex: 0 }
     }))
-    await page.waitForFunction(() => window.g2Title.includes('No portfolio'))
+    await page.waitForFunction(() => window.g2Title.includes('SIGHTLINE'))
+    await page.evaluate(() => window.EvenAppBridge.handleEvenHubEventChanged({
+      type: 'listEvent', jsonData: { eventType: 0, currentSelectItemIndex: 0 }
+    }))
     await page.waitForSelector('#positions .position')
     assert.match(await page.textContent('#portfolioNote'), /IBKR Flex snapshot/)
     assert.match(await page.textContent('#portfolioNote'), /2026-12-11/)
