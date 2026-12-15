@@ -14,7 +14,7 @@ module.exports = async function checkBackPaths({ page, items, choose, back, send
     }
   }
   const home = async () => assert.deepEqual(await items(),
-    ['Holdings', 'Movers', 'Favorites', 'Overview', 'Quotes & charts', 'Exit…'])
+    ['Holdings', 'Movers', 'Favorites', 'Overview', 'Exit…'])
   const foreground = async () => {
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
     if (await page.isVisible('#market')) await page.waitForSelector('#native:not([hidden])', { state: 'attached' })
@@ -73,14 +73,11 @@ module.exports = async function checkBackPaths({ page, items, choose, back, send
 
   for (const [source, first, second] of [
     ['Favorites', 'MSFT', 'AMD'], ['Holdings', 'MSFT', 'AMD'], ['Movers', 'MSFT', 'AMD'],
-    ['Overview', 'SPY', 'QQQ'], ['Quotes & charts', 'AAPL', 'MSFT']
+    ['Overview', 'SPY', 'QQQ']
   ]) {
     await choose(source)
-    const list = source !== 'Quotes & charts'
-    if (list) {
-      await heading(source.toUpperCase())
-      await choose(first)
-    }
+    await heading(source.toUpperCase())
+    await choose(first)
     await heading(first)
     await foreground()
     await tap()
@@ -119,10 +116,8 @@ module.exports = async function checkBackPaths({ page, items, choose, back, send
     await back()
     await heading(second)
     await back()
-    if (list) {
-      await heading(source.toUpperCase())
-      await back()
-    }
+    await heading(source.toUpperCase())
+    await back()
     await home()
     console.log('Back passed through chart, quote and ' + source)
   }

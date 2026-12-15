@@ -48,7 +48,8 @@ const files = [
   'tests/brokers.browser.cjs',
   'tests/snapshot.browser.cjs',
   'tests/visibility.browser.cjs',
-  'tests/live.browser.cjs'
+  'tests/live.browser.cjs',
+  'tests/voice-and-zoom.browser.cjs'
 ]
 
 try {

@@ -26,11 +26,13 @@ function readVolume(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
+export const historyBarLimit = 80
+
 export async function stockHistory(symbol: string, minutes: number, signal: AbortSignal) {
   const frame = new Map([[1, '1min'], [5, '5min'], [15, '15min'], [60, '1hour'], [1440, '1day']]).get(minutes)
   if (!frame || !/^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol)) throw Error('Unsupported US stock or interval.')
   const today = new Date()
-  const days = minutes === 1440 ? 120 : minutes === 60 ? 14 : 7
+  const days = minutes === 1440 ? 160 : minutes === 60 ? 14 : 7
   const start = new Date(today.getTime() - days * 86400000)
   const params = new URLSearchParams({
     timeframe: frame, limit: '1000', start: start.toISOString().slice(0, 10), end: today.toISOString().slice(0, 10)
@@ -61,7 +63,7 @@ export async function stockHistory(symbol: string, minutes: number, signal: Abor
     throw Error('Unexpected stock history response.')
   }
   let previous = 0
-  const bars: Candle[] = data.bars.slice(-48).map((row: StockBar) => {
+  const bars: Candle[] = data.bars.slice(-historyBarLimit).map((row: StockBar) => {
     const time = Math.floor(Date.parse(row.timestamp) / 1000) as UTCTimestamp
     const [open, high, low, close] = [row.open, row.high, row.low, row.close].map(Number)
     if (![time, open, high, low, close].every(Number.isFinite) || time <= previous ||

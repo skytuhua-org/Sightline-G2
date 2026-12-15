@@ -2,17 +2,18 @@
 
 Sightline is an open-source Even Hub app that puts US stock quotes, charts and your brokerage portfolio on Even G2 glasses. It runs on your phone inside the Even Realities app and drives the 576 × 288 glasses display over Bluetooth — up to 48 candlesticks drawn with TradingView Lightweight Charts, plus native menus for portfolio stats, holdings, movers and alerts. No TradingView subscription is required.
 
-Sightline has no accounts, no backend and no analytics. Portfolios come from broker CSV/XML exports you import yourself, or from an optional read-only IBKR Flex sync. Your portfolio data is never uploaded anywhere; the only outbound traffic is price lookups (stock symbols) to Fintable or Finnhub, Flex tokens to IBKR, and charts you choose to open on TradingView. See [Privacy and data flow](#privacy-and-data-flow).
+Sightline has no accounts, no backend and no analytics. Portfolios come from positions you add yourself, broker CSV/XML exports you import, or an optional read-only IBKR Flex sync. Your portfolio data is never uploaded anywhere; the only outbound traffic is price lookups (stock symbols) to Fintable or Finnhub, Flex tokens to IBKR, optional voice audio to Deepgram when you speak a command, and charts you choose to open on TradingView. See [Privacy and data flow](#privacy-and-data-flow).
 
 ## Features
 
 - **Portfolio on your glasses** — net liquidation, daily/unrealized/realized P&L, cash and margin figures from your imported report, browsable in paged native panels.
 - **Holdings, quotes and charts** — swipe through positions, open a quote, then a candlestick or line chart with 6–48 bars at 1m, 5m, 15m, 1h or 1D intervals.
+- **Search and voice entry** — search hundreds of US stocks and ETFs by ticker or company name, or connect a personal Deepgram key ($200 free starter credit) to search stocks, add favorites and log holdings (stock, share quantity and price) by voice on your phone or G2.
 - **Broker-neutral import** — IBKR Activity Statement CSV and Flex XML, positions CSVs from Fidelity, Schwab and other brokers, activity-history CSVs from eight brokers, and a manual column-mapping fallback. [Full matrix](#import-a-portfolio).
 - **Optional live estimates** — a free personal Finnhub key reprices up to 50 US positions in near real time, clearly labeled as estimates.
 - **Market overview** — SPY, QQQ and up to two of your largest eligible US positions with 20-day sparklines.
 - **Portfolio movers** — ranks your holdings by daily close change since the report end date.
-- **Favorites** — star stocks on the phone or glasses, reorder them, swipe through them on G2.
+- **Favorites** — search, speak or star US stocks on the phone or glasses, reorder them and swipe through them on G2.
 - **Price alerts** — up to five one-shot targets stored on the phone, checked once a minute while Sightline is open and visible, shown on phone and glasses.
 - **Chart indicators and cost basis** — SMA 20, RSI 14 or Volume (one at a time), plus a dashed average-cost line when the holding and chart currency match.
 - **Snapshots** — display a static PNG, JPEG or WebP chart image (up to 8 MiB) saved with TradingView's camera tool.
@@ -57,7 +58,7 @@ Even Hub simulator captures use sample data.
 
 Double tap retraces the screens you actually opened. For example, from **Favorites → MSFT → Show chart**, changing zoom and swiping to another stock keeps you in the chart; double tap once for that stock's quote and again for Favorites. If a picker is open, double tap cancels it; applying a setting closes the picker and options together.
 
-From portfolio stats, tap to open **Home**: Holdings, Movers, Favorites, Overview, Quotes & charts and **Exit…**. The exit prompt selects **Cancel** first — only **Confirm exit** closes Sightline. Holdings remembers how you arrived: swiping in from stats returns to stats, opening from Home returns to Home, and a quote restores the exact list page you left. If you remove the last favorite, Back skips the empty list.
+From portfolio stats, tap to open **Home**: Holdings, Movers, Favorites, Overview and **Exit…** (plus Voice search and Add holding when a Deepgram key is active). The exit prompt selects **Cancel** first — only **Confirm exit** closes Sightline. Holdings remembers how you arrived: swiping in from stats returns to stats, opening from Home returns to Home, and a quote restores the exact list page you left. If you remove the last favorite, Back skips the empty list.
 
 To compare positions, open **Holdings**, tap a symbol and swipe through the other supported holdings. **Movers**, **Favorites** and **Overview** each keep their own browsing order. Tap or double tap to dismiss a price alert.
 
@@ -121,7 +122,8 @@ Sightline is client-only software. There is no Sightline server, account, analyt
 | Portfolio files, positions, balances, account numbers | Parsed locally. Saved in device storage **only if you opt in** | Never transmitted |
 | IBKR Flex token and query ID | Memory only — never stored, must be re-entered each sync | IBKR only (`interactivebrokers.com`), in HTTPS request URLs |
 | Finnhub API key | Memory only — paused while the page is hidden; forgotten when quotes stop or the page closes | Finnhub only, in request URLs |
-| Stock symbols you view or hold | — | Fintable (chart history, overview, movers, price-alert checks), Finnhub (live quotes, if enabled) |
+| Deepgram API key and voice clips | Key in memory only — forgotten when cleared or the page closes; short mic audio only while you actively record | Deepgram only (`api.deepgram.com`), over encrypted WebSocket |
+| Stock symbols you view or hold | — | Fintable (chart history, overview, movers, price-alert checks, ticker verification), Finnhub (live quotes, if enabled) |
 | External links you open | — | TradingView chart URLs can include the symbol; GitHub support receives no app data |
 | Favorites, price alerts, last chart settings | Device storage | Never transmitted |
 | Snapshots you pick | Memory only — never stored or uploaded | Never transmitted |
@@ -149,7 +151,7 @@ npm run package     # standalone type-check, build and pack without running test
 
 For local testing run `npm run dev` and point the [Even Hub simulator](https://hub.evenrealities.com/docs/test/local-testing) at the Vite address. The browser suites serve the static build and exercise phone UI, navigation/back paths, broker imports, Flex sync and live quotes with synthetic data — no brokerage credentials or market-data keys are required. Set `CHROMIUM` to a local browser executable if Chromium is not auto-detected.
 
-G2 handles list focus and scrolling locally; menus, stats, holdings, movers, quotes and alerts use native text/list containers, while charts and snapshots use four image tiles and skip unchanged content. Bluetooth latency and reconnection behavior can only be fully verified on paired hardware: navigate **Home → Quotes & charts**, tap a quote, choose **Show chart**, tap the chart and change **Zoom**, then double tap back through the menus and confirm a portfolio refresh preserves list focus.
+G2 handles list focus and scrolling locally; menus, stats, holdings, movers, quotes and alerts use native text/list containers, while charts and snapshots use four image tiles and skip unchanged content. Bluetooth latency and reconnection behavior can only be fully verified on paired hardware: navigate **Home → Overview**, tap a quote, choose **Show chart**, tap the chart and change **Zoom**, then double tap back through the menus and confirm a portfolio refresh preserves list focus.
 
 ## License
 

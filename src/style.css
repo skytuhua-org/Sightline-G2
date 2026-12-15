@@ -181,9 +181,43 @@ header { min-height: 56px; flex-wrap: wrap; padding-block: 10px 8px }
 #lookup:focus-within { border-color: #0f172a }
 #query { flex: 1; border: 0; background: transparent; outline: none; padding: 10px 12px }
 #lookup button { min-width: 44px; min-height: 44px; color: var(--muted) }
+#voiceSearch[data-recording=true] { background: #0f172a; color: #ffffff; border-radius: 9px }
 #searchStatus:not(:empty) { margin-top: 6px; font-size: 12.5px }
-#search { margin-bottom: 12px }
-.title { min-height: 44px; gap: 4px; margin-bottom: 8px }
+#search { position: relative; margin-bottom: 12px }
+.suggestions {
+  margin-top: 4px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 8%);
+}
+.suggestion-item {
+  width: 100%;
+  min-height: 44px;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: 0;
+  border-top: 1px solid var(--divider);
+  text-align: left;
+}
+.suggestion-item:first-child { border-top: 0 }
+.suggestion-item strong { font-size: 14px; font-weight: 640; color: #0f172a }
+.suggestion-item span { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.voice-btn {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: #0f172a;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 10px;
+}
+.remove-holding {
+  margin: 0 0 12px !important;
+  color: var(--negative) !important;
+  background: var(--negative-bg) !important;
+}
+.title { min-height: 44px; gap: 4px; margin-bottom: 8px; flex-wrap: wrap }
 .title h1 { margin-right: auto }
 .title button {
   min-width: 44px;
@@ -647,15 +681,15 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 3p
   #quote { column-gap: 8px }
 }
 
-:is(#flex, #prices) {
+:is(#flex, #prices, #voice, #addPosition) {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   margin: 12px 0;
   padding: 0 16px;
 }
-:is(#flex, #prices) summary { cursor: pointer; font-weight: 600; padding: 14px 0 }
-:is(#flex, #prices) p { margin: 0 0 12px; font-size: 13px; color: var(--muted) }
+:is(#flex, #prices, #voice, #addPosition) summary { cursor: pointer; font-weight: 600; padding: 14px 0 }
+:is(#flex, #prices, #voice, #addPosition) p { margin: 0 0 12px; font-size: 13px; color: var(--muted) }
 #flex ol {
   margin: 0 0 12px;
   padding-left: 19px;
@@ -664,8 +698,8 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 3p
   line-height: 1.45;
 }
 #flex li + li { margin-top: 6px }
-:is(#flex, #prices) label { display: block; margin: 12px 0 }
-:is(#flex, #prices) input {
+:is(#flex, #prices, #voice, #addPosition) label { display: block; margin: 12px 0 }
+:is(#flex, #prices, #voice, #addPosition) input {
   display: block;
   padding: 10px;
   width: 100%;
@@ -674,7 +708,14 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 3p
   border-radius: 10px;
   border: 1px solid var(--border);
 }
-:is(#flex, #prices) button { width: 100%; margin-bottom: 12px }
-:is(#flex, #prices) #flexStatus { color: var(--accent) }
+:is(#flex, #prices, #voice, #addPosition) > button { width: 100%; margin-bottom: 12px }
+:is(#flex, #prices, #voice, #addPosition) :is(#flexStatus, #holdingStatus, #voiceKeyStatus) { color: var(--accent) }
+.holding-search { position: relative }
+.holding-numbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.holding-numbers label { margin: 4px 0 12px }
 
 #priceStatus { font-size: 13px; margin: 10px 0; line-height: 1.5 }

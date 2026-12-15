@@ -45,3 +45,22 @@ test('Fintable volume is optional and invalid entries do not discard prices', as
   assert.deepEqual(history.bars.map(bar => bar.volume), [undefined, undefined, undefined, 1234])
   assert.equal(indicatorData(history.bars, 'volume', 12, 2).label, 'Volume · 1.23K')
 })
+
+test('stockHistory retains warm-up bars so SMA 20 and RSI 14 span every zoom level up to 48 bars', async t => {
+  const bars = Array.from({ length: 100 }, (_, i) => ({
+    timestamp: new Date(1700000000000 + i * 900000).toISOString(),
+    open: String(100 + i),
+    high: String(102 + i),
+    low: String(99 + i),
+    close: String(101 + i),
+    volume: String(1000 + i * 10)
+  }))
+  const data = { symbol: 'AAPL', timeframe: '15min', currency: 'USD', bars }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ data }))
+  const history = await stockHistory('AAPL', 15)
+  for (const zoom of [6, 12, 24, 36, 48]) {
+    assert.equal(indicatorData(history.bars, 'sma', zoom, 2).points.length, zoom, `SMA 20 missing points at zoom ${zoom}`)
+    assert.equal(indicatorData(history.bars, 'rsi', zoom, 2).points.length, zoom, `RSI 14 missing points at zoom ${zoom}`)
+    assert.equal(indicatorData(history.bars, 'volume', zoom, 2).points.length, zoom, `Volume missing points at zoom ${zoom}`)
+  }
+})

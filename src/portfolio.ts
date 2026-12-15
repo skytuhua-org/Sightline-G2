@@ -1,9 +1,12 @@
+import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import type { MenuPage } from './menu.ts'
 import { parseFlex, syncFlex } from './flex.ts'
 import { canvas, message } from './display.ts'
 import { enabled, estimate, setKey, stopQuotes, watch } from './live.ts'
 import { chartSymbol, hasUSChart, type Amount, type Holding, type Portfolio } from './statement.ts'
 import { parseMappedPositionsCsv, UnknownBrokerCsvError, type ColumnMapping } from './brokers.ts'
+import { removeHolding, upsertHolding, type HoldingInput } from './holdingEntry.ts'
+import { mountPortfolioAdd } from './portfolioAdd.ts'
 import {
   hasOle2CompoundFileSignature, hasZipArchiveSignature, labelFlexPortfolio, parseCsvImport, portfolioContext,
   portfolioForStorage, suggestedMapping, validateStoredPortfolioDetailed
@@ -96,7 +99,12 @@ function frame(data: Portfolio, page: number) {
   return ctx.canvas
 }
 
-export function portfolio(render: Render, open: (selection: Selection) => void, onReplace: () => void) {
+export function portfolio(
+  render: Render,
+  open: (selection: Selection) => void,
+  onReplace: () => void,
+  hooks?: { getBridge?: () => EvenAppBridge | undefined, onVoiceStateChange?: () => void }
+) {
   const file = el('statement') as HTMLInputElement
   const csv = el('csv') as HTMLTextAreaElement
   const paste = el('paste') as HTMLDetailsElement
@@ -178,11 +186,13 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
   const priceStatus = el('priceStatus')
   const priceStatusState = el('priceStatusState')
   const priceStatusDetail = el('priceStatusDetail')
+  let activeFinnhubKey = ''
   function writePriceStatus(state: string, detail = '') {
     if (priceStatusState.textContent !== state) priceStatusState.textContent = state
     priceStatusDetail.textContent = detail
   }
   function configure(value: string) {
+    activeFinnhubKey = value.trim()
     setKey(value)
     priceKey.value = ''
     el('stopPrices').hidden = !enabled()
@@ -334,6 +344,20 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
       stats.className = 'stats'
       stats.append(...position(row).filter(item => item[1] !== null).map(cell))
       details.append(summary, info, stats)
+      if (data.source?.broker === 'manual' || /\+ manual$/.test(data.source?.label ?? '')) {
+        const removeBtn = document.createElement('button')
+        removeBtn.type = 'button'
+        removeBtn.className = 'remove-holding'
+        removeBtn.textContent = 'Remove position'
+        removeBtn.setAttribute('aria-label', 'Remove ' + row.symbol + ' from holdings')
+        removeBtn.onclick = () => {
+          if (!statement) return
+          const next = removeHolding(statement, row.symbol)
+          if (next) replaceStatement(next)
+          else clearPortfolioState()
+        }
+        details.append(removeBtn)
+      }
       const action = document.createElement('button')
       action.textContent = hasUSChart(row) ? 'Chart' : 'No chart'
       action.setAttribute('aria-label', action.textContent + ' for ' + row.symbol)
@@ -369,6 +393,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
 
   function stop() {
     resetClearConfirmation()
+    addController.cancelActiveVoice()
     priceKey.value = ''
     stopQuotes()
     active = false
@@ -523,8 +548,20 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
     file.value = ''
     if (input) void importStatement(input)
   }
-  el('clearStatement').onclick = () => {
-    if (!clearArmed) return armClearConfirmation()
+  function addHolding(input: HoldingInput) {
+    const next = upsertHolding(statement, input)
+    replaceStatement(next)
+  }
+
+  const addController = mountPortfolioAdd({
+    getBridge: () => hooks?.getBridge?.(),
+    getFlexToken: () => token.value,
+    getFinnhubKey: () => activeFinnhubKey || priceKey.value,
+    onAddHolding: addHolding,
+    onVoiceStateChange: hooks?.onVoiceStateChange
+  })
+
+  function clearPortfolioState() {
     resetClearConfirmation()
     cancelSync()
     configure('')
@@ -538,9 +575,17 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
     refresh()
     onReplace()
   }
+
+  el('clearStatement').onclick = () => {
+    if (!clearArmed) return armClearConfirmation()
+    clearPortfolioState()
+  }
   return {
     stop,
-    pause() { cancelSync() },
+    pause() { cancelSync(); addController.cancelActiveVoice() },
+    addHolding,
+    promptForVoiceKey: () => addController.promptForVoiceKey(),
+    prefillHolding: (symbol: string, latestPrice?: number) => addController.prefill(symbol, latestPrice),
     get current() { return current ?? statement },
     get statement() { return statement },
     start() { active = true; refresh() },

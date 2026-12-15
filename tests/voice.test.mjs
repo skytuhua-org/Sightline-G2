@@ -1,0 +1,118 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { AudioInputSource } from '@evenrealities/even_hub_sdk'
+import {
+  deepgramListenUrl, parseSpokenNumber, parseVoiceHolding,
+  setVoiceKey, startVoiceCapture, stopVoice, voiceEnabled
+} from '../src/voice.ts'
+
+test('parseVoiceHolding extracts stock, quantity, and price from natural spoken phrases and number words', () => {
+  assert.deepEqual(parseVoiceHolding('Add 10 shares of NVDA at 135.50'), {
+    symbol: 'NVDA', quantity: 10, price: 135.5
+  })
+  assert.deepEqual(parseVoiceHolding('Buy 25 Apple at $220.25'), {
+    symbol: 'AAPL', quantity: 25, price: 220.25
+  })
+  assert.deepEqual(parseVoiceHolding('Palantir 50 shares price 82.40'), {
+    symbol: 'PLTR', quantity: 50, price: 82.4
+  })
+  assert.deepEqual(parseVoiceHolding('TSLA price 250 quantity 4'), {
+    symbol: 'TSLA', quantity: 4, price: 250
+  })
+  assert.deepEqual(parseVoiceHolding('Add 10 shares of S&P 500 at 590.25'), {
+    symbol: 'SPY', quantity: 10, price: 590.25
+  })
+  assert.deepEqual(parseVoiceHolding('ten shares of Microsoft at four hundred twenty five point five'), {
+    symbol: 'MSFT', quantity: 10, price: 425.5
+  })
+  assert.deepEqual(parseVoiceHolding('Palantir'), {
+    symbol: 'PLTR', quantity: undefined, price: undefined
+  })
+  assert.deepEqual(parseVoiceHolding('15 shares at 82.40'), {
+    symbol: undefined, quantity: 15, price: 82.4
+  })
+  assert.equal(parseSpokenNumber('twenty five point five'), 25.5)
+  assert.equal(parseSpokenNumber('$185.40'), 185.4)
+})
+
+test('Deepgram WebSocket streams G2 linear16 PCM with subprotocol token auth and releases mic in finally', async t => {
+  const sockets = []
+  class FakeWebSocket {
+    static OPEN = 1
+    constructor(url, protocols) {
+      this.url = String(url)
+      this.protocols = protocols
+      this.readyState = 0
+      this.sent = []
+      sockets.push(this)
+    }
+    send(payload) {
+      this.sent.push(payload)
+      if (typeof payload === 'string' && JSON.parse(payload).type === 'CloseStream') {
+        this.onmessage?.({
+          data: JSON.stringify({
+            type: 'Results',
+            is_final: true,
+            channel: { alternatives: [{ transcript: 'Add 15 Palantir at 82.50' }] }
+          })
+        })
+        this.readyState = 3
+        this.onclose?.({ code: 1000 })
+      }
+    }
+    close() {
+      this.readyState = 3
+      this.onclose?.({ code: 1000 })
+    }
+  }
+  const prevWS = globalThis.WebSocket
+  globalThis.WebSocket = FakeWebSocket
+  t.after(() => {
+    globalThis.WebSocket = prevWS
+    setVoiceKey('')
+  })
+
+  assert.equal(voiceEnabled(), false)
+  setVoiceKey('  dg_test_secret_key  ')
+  assert.equal(voiceEnabled(), true)
+
+  const audioCalls = []
+  let hubListener
+  const bridge = {
+    async audioControl(open, source) {
+      audioCalls.push([open, source])
+      return true
+    },
+    onEvenHubEvent(cb) {
+      hubListener = cb
+      return () => { hubListener = undefined }
+    }
+  }
+
+  const session = await startVoiceCapture({ bridge, source: 'glasses' })
+  assert.equal(sockets.length, 1)
+  assert.deepEqual(sockets[0].protocols, ['token', 'dg_test_secret_key'])
+  assert.match(sockets[0].url, /^wss:\/\/api\.deepgram\.com\/v1\/listen\?/)
+  assert.match(sockets[0].url, /encoding=linear16/)
+  assert.match(sockets[0].url, /sample_rate=16000/)
+  assert.match(sockets[0].url, /numerals=true/)
+  assert.deepEqual(audioCalls, [[true, AudioInputSource.Glasses]])
+
+  // Frame arriving before socket opens is buffered and not lost!
+  hubListener({ audioEvent: { audioPcm: new Uint8Array([1, 2, 3, 4]), source: AudioInputSource.Glasses } })
+  sockets[0].readyState = 1
+  sockets[0].onopen?.()
+  hubListener({ audioEvent: { audioPcm: new Uint8Array([5, 6, 7, 8]), source: AudioInputSource.Glasses } })
+
+  const transcript = await session.finish()
+  assert.equal(transcript, 'Add 15 Palantir at 82.50')
+  assert.deepEqual(audioCalls, [[true, AudioInputSource.Glasses], [false, undefined]])
+  assert.equal(hubListener, undefined)
+  assert.equal(sockets[0].sent.filter(item => item instanceof Uint8Array).length, 2)
+
+  stopVoice()
+  setVoiceKey('')
+  assert.equal(voiceEnabled(), false)
+  assert.match(deepgramListenUrl(false), /model=nova-3/)
+  assert.doesNotMatch(deepgramListenUrl(false), /encoding=linear16/)
+})

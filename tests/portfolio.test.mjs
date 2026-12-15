@@ -248,18 +248,18 @@ test('minute history rejects when recent per-day requests have no usable session
   assert.equal(request.mock.callCount(), 7)
 })
 
-test('stock history uses the most recent 48 valid bars and rejects a mismatched response', async t => {
-  const bars = Array.from({ length: 60 }, (_, index) => ({
+test('stock history uses the most recent 80 valid bars for indicator warm-up and rejects a mismatched response', async t => {
+  const bars = Array.from({ length: 95 }, (_, index) => ({
     timestamp: new Date(1700000000000 + index * 900000).toISOString(),
     open: '98', high: '100', low: '95', close: '99'
   }))
   const data = { symbol: 'AMD', timeframe: '15min', currency: 'USD', bars }
   t.mock.method(globalThis, 'fetch', async () => Response.json({ data }))
   const history = await stockHistory('AMD', 15)
-  assert.equal(history.bars.length, 48)
-  assert.equal(history.bars[0].time, 1700000000 + 12 * 900)
+  assert.equal(history.bars.length, 80)
+  assert.equal(history.bars[0].time, 1700000000 + 15 * 900)
   await assert.rejects(stockHistory('NVDA', 15), /Unexpected/)
-  bars[59].low = '101'
+  bars[94].low = '101'
   await assert.rejects(stockHistory('AMD', 15), /Invalid/)
 })
 

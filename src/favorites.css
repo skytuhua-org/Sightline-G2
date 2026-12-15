@@ -4,7 +4,21 @@
   border-radius: var(--radius);
   padding: 14px 16px;
 }
-.favorites h2 { margin-bottom: 6px }
+.favorites h2 { margin-bottom: 10px }
+.favorites-search { position: relative; margin-bottom: 10px }
+.favorites-form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.favorites-form input[type=search] {
+  flex: 1 1 160px;
+}
+.favorites-form button {
+  min-width: 44px;
+  min-height: 44px;
+}
 .favorites ol { list-style: none; margin: 0; padding: 0 }
 .favorites li {
   display: grid;
@@ -22,6 +36,11 @@
   overflow-wrap: anywhere;
   text-align: left;
   font-weight: 630;
+}
+.favorites .favorite-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
 }
 .favorites [aria-current=true] { background: var(--surface); border-radius: 8px }
 .favorites .favorite-up, .favorites .favorite-down { font-size: 17px; color: var(--muted) }

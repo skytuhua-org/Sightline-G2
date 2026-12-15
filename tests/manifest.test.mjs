@@ -11,6 +11,7 @@ test('public app manifest and network whitelist match the actual external surfac
   assert.equal(manifest.edition, '202601')
   assert.ok(manifest.name.length <= 20)
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/)
+  assert.equal(manifest.version, pkg.version)
   assert.match(manifest.min_sdk_version, /^\d+\.\d+\.\d+$/)
   assert.equal(manifest.min_sdk_version, pkg.dependencies['@evenrealities/even_hub_sdk'])
   assert.equal(manifest.entrypoint, 'index.html')
@@ -24,6 +25,7 @@ test('public app manifest and network whitelist match the actual external surfac
     'https://finnhub.io',
     'wss://ws.finnhub.io',
     'https://ndcdyn.interactivebrokers.com',
+    'wss://api.deepgram.com',
     'https://www.tradingview.com',
     'https://github.com'
   ])
@@ -37,7 +39,6 @@ test('public app manifest and network whitelist match the actual external surfac
     .map(match => new URL(match[1]).origin)
   for (const origin of externalOrigins) assert.ok(network.whitelist.includes(origin), origin + ' missing from whitelist')
 
-  const album = manifest.permissions.find(permission => permission.name === 'album')
-  assert.ok(album)
-  assert.equal(manifest.permissions.length, 2)
+  const names = manifest.permissions.map(permission => permission.name)
+  assert.deepEqual(names, ['g2-microphone', 'phone-microphone', 'album', 'network'])
 })

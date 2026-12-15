@@ -56,8 +56,8 @@ async function check() {
         errors.push('Unexpected request ' + url.hostname + url.pathname)
         return route.abort()
       }
-      const bars = Array.from({ length: 48 }, (_, i) => ({
-        timestamp: new Date(Date.now() - (47 - i) * 900000).toISOString(),
+      const bars = Array.from({ length: 80 }, (_, i) => ({
+        timestamp: new Date(Date.now() - (79 - i) * 900000).toISOString(),
         open: 140, close: 141, high: 142, low: 139
       }))
       return route.fulfill({ json: { data: { currency: 'USD', bars,
@@ -79,7 +79,7 @@ async function check() {
     }
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
     await page.waitForFunction(() => window.items?.length)
-    assert.deepEqual(await items(), ['Overview', 'Quotes & charts', 'Exit…'])
+    assert.deepEqual(await items(), ['Overview', 'Exit…'])
     await back()
     assert.match(await page.evaluate(() => window.title), /No portfolio/)
     await back()
@@ -87,17 +87,22 @@ async function check() {
     await choose('Cancel')
     assert.match(await page.evaluate(() => window.title), /No portfolio/)
     await send('textEvent', 0)
-    await choose('Quotes')
-    await page.waitForFunction(() => window.title.includes('AAPL'))
+    await choose('Overview')
+    await page.waitForFunction(() => window.items[0]?.startsWith('SPY'))
+    await choose('SPY')
+    await page.waitForFunction(() => window.title.includes('SPY'))
     await send('textEvent', 0)
     assert.deepEqual(await items(), ['Show chart', 'Interval', 'Add favorite'])
     await choose('Add favorite')
     await back()
-    await choose('Favorites')
-    await choose('AAPL')
-    await page.waitForFunction(() => window.title.includes('AAPL'))
+    await page.waitForFunction(() => window.items[0]?.startsWith('SPY'))
     await back()
-    assert.deepEqual(await items(), ['AAPL'])
+    assert.deepEqual(await items(), ['Favorites', 'Overview', 'Exit…'])
+    await choose('Favorites')
+    await choose('SPY')
+    await page.waitForFunction(() => window.title.includes('SPY'))
+    await back()
+    assert.deepEqual(await items(), ['SPY'])
     await back()
     await choose('Overview')
     await page.waitForFunction(() => window.items[0]?.startsWith('SPY'))
@@ -141,7 +146,7 @@ async function check() {
     await back()
     await choose('Favorites')
     await send('listEvent', 9)
-    assert.deepEqual(await items(), ['Favorites', 'Overview', 'Quotes & charts', 'Exit…'])
+    assert.deepEqual(await items(), ['Favorites', 'Overview', 'Exit…'])
     await choose('Exit')
     assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
     await choose('Cancel')
@@ -162,7 +167,7 @@ async function check() {
     })
     await page.reload()
     await page.waitForFunction(() => window.items?.length)
-    const home = ['Holdings', 'Movers', 'Favorites', 'Overview', 'Quotes & charts', 'Exit…']
+    const home = ['Holdings', 'Movers', 'Favorites', 'Overview', 'Exit…']
     assert.deepEqual(await items(), home)
 
     // A quote-driven portfolio update refreshes an open Holdings menu in place.
@@ -206,15 +211,17 @@ async function check() {
     await send('textEvent', 0)
     await choose('Remove favorite')
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('sightline.favorites'))),
-      [{ provider: 'stock', symbol: 'AAPL' }])
+      [{ provider: 'stock', symbol: 'SPY' }])
     await send('textEvent', 2)
     await page.waitForFunction(() => window.title.includes('AMD'))
     await back()
     assert.match((await items())[0], /^MSFT/)
     await back()
     assert.deepEqual(await items(), home)
-    await choose('Quotes')
-    await page.waitForFunction(() => window.title.includes('NVDA') && window.title.includes('1D'))
+    await choose('Overview')
+    await page.waitForFunction(() => window.items[0]?.startsWith('SPY'))
+    await choose('SPY')
+    await page.waitForFunction(() => window.title.includes('SPY'))
     await send('textEvent', 9)
     await back()
     assert.match(await page.evaluate(() => window.title), /^PORTFOLIO/)

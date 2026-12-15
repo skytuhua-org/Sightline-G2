@@ -140,7 +140,7 @@ async function check() {
     await assertTargetHeights(page, '#filter')
     const checkboxBox = await page.locator('#rememberPortfolio').evaluate(node => node.getBoundingClientRect())
     assert.ok(checkboxBox.width >= 20 && checkboxBox.height >= 20, 'checkbox visual control is too small')
-    await assertTargetHeights(page, '#flex summary, #prices summary')
+    await assertTargetHeights(page, '#flex summary, #prices summary, #voice summary, #addPosition summary')
     await page.locator('.position button').first().click()
     await page.waitForSelector('#basisToggle:not([hidden])')
     await assertTargetHeights(page, '#basisToggle')
@@ -193,7 +193,7 @@ async function check() {
     for (const required of [
       "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' data: blob:",
       "font-src 'self'", 'https://fintable.io', 'https://finnhub.io', 'wss://ws.finnhub.io',
-      'https://ndcdyn.interactivebrokers.com', "base-uri 'none'", "form-action 'none'"
+      'https://ndcdyn.interactivebrokers.com', 'wss://api.deepgram.com', "base-uri 'none'", "form-action 'none'"
     ]) assert.ok(csp.includes(required), 'CSP missing ' + required)
     assert.equal(csp.includes('frame-ancestors'), false, 'frame-ancestors is ignored in meta CSP and must not be present')
     await staticPage.close()

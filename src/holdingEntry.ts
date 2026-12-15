@@ -1,0 +1,184 @@
+import { chartSymbol, type Holding, type Portfolio, type PortfolioSource } from './statement.ts'
+import { lookupStockEntry, normalizeTicker } from './stocks.ts'
+
+export interface HoldingInput {
+  symbol: string
+  name?: string
+  quantity: number
+  price: number
+}
+
+const maxQuantity = 1_000_000_000
+const maxPrice = 10_000_000
+
+function round6(value: number) {
+  return Math.round(value * 1_000_000) / 1_000_000
+}
+
+export function upsertHolding(
+  current: Portfolio | undefined,
+  input: HoldingInput,
+  date = new Date().toISOString().slice(0, 10)
+): Portfolio {
+  const symbol = normalizeTicker(input.symbol)
+  if (!symbol) throw Error('Enter a valid US stock or ETF ticker.')
+  if (!Number.isFinite(input.quantity) || input.quantity <= 0 || input.quantity > maxQuantity) {
+    throw Error('Enter a positive share quantity.')
+  }
+  if (!Number.isFinite(input.price) || input.price <= 0 || input.price > maxPrice) {
+    throw Error('Enter a positive share price.')
+  }
+
+  const quantity = round6(input.quantity)
+  const price = round6(input.price)
+  const entryName = input.name?.trim() || lookupStockEntry(symbol)?.name || symbol
+
+  if (!current) {
+    const value = round6(quantity * price)
+    const holding: Holding = {
+      symbol,
+      name: entryName,
+      currency: 'USD',
+      assetClass: 'STK',
+      usListing: true,
+      quantity,
+      price,
+      average: price,
+      value,
+      unrealized: 0,
+      realized: null
+    }
+    return {
+      source: { broker: 'manual', label: 'Manual portfolio', kind: 'positions', estimated: false },
+      currency: 'USD',
+      period: date,
+      holdings: [holding],
+      net: value,
+      daily: null,
+      unrealized: 0,
+      realized: null,
+      cash: null,
+      buyingPower: null,
+      available: null,
+      excess: null,
+      margin: null
+    }
+  }
+
+  const normalizedKey = chartSymbol(symbol)
+  const existingIndex = current.holdings.findIndex(row =>
+    chartSymbol(row.symbol) === normalizedKey &&
+    row.currency === 'USD' &&
+    (row.assetClass === undefined || row.assetClass === 'STK') &&
+    row.quantity > 0
+  )
+
+  let previousValue = 0
+  let nextHoldings: Holding[]
+  if (existingIndex >= 0) {
+    const prior = current.holdings[existingIndex]
+    previousValue = prior.value ?? round6(prior.quantity * (prior.price ?? price))
+    const mergedQuantity = round6(prior.quantity + quantity)
+    const mergedAverage = prior.average !== null
+      ? round6((prior.quantity * prior.average + quantity * price) / mergedQuantity)
+      : price
+    const mergedValue = round6(mergedQuantity * price)
+    const mergedUnrealized = round6((price - mergedAverage) * mergedQuantity)
+    const merged: Holding = {
+      ...prior,
+      name: prior.name && prior.name !== prior.symbol ? prior.name : entryName,
+      price,
+      quantity: mergedQuantity,
+      average: mergedAverage,
+      value: mergedValue,
+      unrealized: mergedUnrealized,
+      usListing: prior.exchange ? prior.usListing : true
+    }
+    delete merged.quoteTime
+    delete merged.daily
+    nextHoldings = current.holdings.map((row, idx) => idx === existingIndex ? merged : { ...row })
+  } else {
+    const addedValue = round6(quantity * price)
+    const added: Holding = {
+      symbol,
+      name: entryName,
+      currency: 'USD',
+      assetClass: 'STK',
+      usListing: true,
+      quantity,
+      price,
+      average: price,
+      value: addedValue,
+      unrealized: 0,
+      realized: null
+    }
+    nextHoldings = [...current.holdings.map(row => ({ ...row })), added]
+  }
+
+  const isManual = current.source?.broker === 'manual'
+  const source: PortfolioSource = isManual
+    ? { broker: 'manual', label: 'Manual portfolio', kind: 'positions', estimated: false }
+    : {
+        broker: current.source?.broker ?? 'imported',
+        label: (current.source?.label ?? 'Portfolio').replace(/ \+ manual$/, '') + ' + manual',
+        kind: current.source?.kind ?? 'positions',
+        ...(current.source?.estimated !== undefined ? { estimated: current.source.estimated } : {})
+      }
+
+  const addedHoldingValue = existingIndex >= 0
+    ? (nextHoldings[existingIndex].value! - previousValue)
+    : round6(quantity * price)
+
+  const net = isManual
+    ? round6(nextHoldings.reduce((sum, row) => sum + (row.value ?? 0), 0) + (current.cash ?? 0))
+    : (current.currency === 'USD' && current.net !== null ? round6(current.net + addedHoldingValue) : current.net)
+
+  const unrealized = isManual
+    ? round6(nextHoldings.reduce((sum, row) => sum + (row.unrealized ?? 0), 0))
+    : (current.currency === 'USD' && nextHoldings.every(row => row.unrealized !== null)
+        ? round6(nextHoldings.reduce((sum, row) => sum + (row.unrealized ?? 0), 0))
+        : current.unrealized)
+
+  const next: Portfolio = {
+    source,
+    currency: current.currency || 'USD',
+    period: isManual ? date : current.period,
+    holdings: nextHoldings,
+    net,
+    daily: current.daily,
+    unrealized,
+    realized: current.realized,
+    cash: current.cash,
+    buyingPower: current.buyingPower,
+    available: current.available,
+    excess: current.excess,
+    margin: current.margin
+  }
+  return next
+}
+
+export function removeHolding(current: Portfolio, rawSymbol: string): Portfolio | undefined {
+  const symbol = normalizeTicker(rawSymbol)
+  if (!symbol) return current
+  const normalizedKey = chartSymbol(symbol)
+  const removed = current.holdings.find(row => chartSymbol(row.symbol) === normalizedKey)
+  const remaining = current.holdings.filter(row => chartSymbol(row.symbol) !== normalizedKey).map(row => ({ ...row }))
+  if (remaining.length === current.holdings.length) return current
+  if (!remaining.length && current.source?.broker === 'manual' && !current.cash) return undefined
+
+  const isManual = current.source?.broker === 'manual'
+  const removedValue = removed?.value ?? 0
+  const net = isManual
+    ? round6(remaining.reduce((sum, row) => sum + (row.value ?? 0), 0) + (current.cash ?? 0))
+    : (current.currency === 'USD' && current.net !== null ? round6(current.net - removedValue) : current.net)
+  const unrealized = isManual
+    ? round6(remaining.reduce((sum, row) => sum + (row.unrealized ?? 0), 0))
+    : current.unrealized
+
+  return {
+    ...current,
+    holdings: remaining,
+    net,
+    unrealized
+  }
+}

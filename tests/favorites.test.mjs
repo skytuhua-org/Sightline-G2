@@ -64,3 +64,15 @@ test('old IBKR favorites migrate to the US stock feed without duplicates', () =>
   const saved = storage(JSON.stringify([{ provider: 'ibkr', symbol: 'AAPL' }, apple, nvidia]))
   assert.deepEqual(createFavorites(saved).items, [apple, nvidia])
 })
+
+test('favorites.add normalizes tickers, skips duplicates, and rejects invalid inputs', () => {
+  const store = storage()
+  const favorites = createFavorites(store)
+  assert.equal(favorites.add(' pltr '), true)
+  assert.equal(favorites.add('PLTR'), false, 'already present returns false without removing')
+  assert.equal(favorites.has({ provider: 'stock', symbol: 'PLTR' }), true)
+  assert.equal(favorites.add('brk b'), true)
+  assert.equal(favorites.has({ provider: 'stock', symbol: 'BRK.B' }), true)
+  assert.equal(favorites.add('../bad'), false)
+  assert.deepEqual(favorites.items.map(item => item.symbol), ['PLTR', 'BRK.B'])
+})

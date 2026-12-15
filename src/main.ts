@@ -19,6 +19,10 @@ import { navigation } from './navigation.ts'
 import { findMarket } from './search.ts'
 import { albumSnapshotDataUrl } from './snapshot.ts'
 import { cachedChartFrame } from './chartCache.ts'
+import { bindStockAutocomplete } from './autocomplete.ts'
+import { createG2VoiceFlows } from './g2Voice.ts'
+import { normalizeTicker } from './stocks.ts'
+import { startVoiceCapture, stopVoice, voiceEnabled, type VoiceCaptureSession } from './voice.ts'
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const symbol = element<HTMLSelectElement>('symbol')
@@ -80,6 +84,7 @@ let refresh: number
 let savedSnapshot: HTMLCanvasElement | undefined
 let visibleBars = 24
 let lastSymbol: string | undefined
+let lastClosePrice: number | undefined
 let redraw: (() => void) | undefined
 type GlassView = HTMLCanvasElement | MenuPage
 let lastFrame: GlassView | undefined
@@ -113,6 +118,14 @@ favorites.mount(element('favorites'), element('favorite'),
   item => {
     nav.reset('home', 'favorites', 'quote')
     openFavorite(item)
+  },
+  {
+    getBridge: () => output.bridge,
+    onNeedVoiceKey: () => {
+      nav.reset()
+      setMode('portfolio')
+      dashboard.promptForVoiceKey()
+    }
   })
 
 function showOnGlasses(frame: GlassView) {
@@ -204,12 +217,16 @@ const output = glasses((status, ready) => {
   device.textContent = status
   device.classList.toggle('ready', ready)
 }, action => {
-  if (action === 'cancel') return
+  if (action === 'cancel') {
+    stopVoice()
+    return
+  }
   if (noticeTimer !== undefined) {
     if (action === 'tap' || action === 'back' || typeof action === 'object') dismissAlert()
     return
   }
   if (action === 'hold') {
+    stopVoice()
     if (nav.screen !== 'home') openHomeMenu()
     return
   }
@@ -363,6 +380,29 @@ function confirmExit() {
   ], goBack)
 }
 
+const g2Voice = createG2VoiceFlows({
+  getBridge: () => output.bridge,
+  openMenu: (panel, choices, onBack) => menu.open(panel, choices, onBack),
+  goBack,
+  onSelectSymbol: ticker => {
+    nav.dismissOptions()
+    selected = undefined
+    query.value = ''
+    populateSymbols(ticker)
+    setMode('market')
+  },
+  onAddFavorite: ticker => {
+    favorites.add(ticker)
+    nav.reset('home', 'favorites')
+    openFavorites()
+  },
+  onAddHolding: entry => {
+    dashboard.addHolding(entry)
+    nav.reset('home', 'holdings')
+    openHoldings()
+  }
+})
+
 function openHoldings(offset = 0) {
   const data = dashboard.current
   if (!data?.holdings.length) return goBack()
@@ -378,21 +418,27 @@ function openHoldings(offset = 0) {
       openHolding({ holding })
     }]
   })
+  if (voiceEnabled()) {
+    options.push(['Add holding (voice)', () => { nav.push('setting'); g2Voice.startVoiceHolding() }])
+  }
   menu.open({
     label: 'Holdings', title: data.coverage ? 'Est. value / Unrealized P&L' : 'Value / Unrealized P&L', rows: [], wide: true
   }, options, goBack, offset)
 }
 
 function openFavorites(offset = 0) {
-  if (!favorites.items.length) return goBack()
-  menu.open({ label: 'Favorites', title: 'Tap for quote', rows: [], wide: true },
-    favorites.items.map(item => [
-      item.symbol,
-      () => {
-        nav.push('quote')
-        openFavorite(item)
-      }
-    ]), goBack, offset)
+  if (!favorites.items.length && !voiceEnabled()) return goBack()
+  const choices: Choice[] = favorites.items.map(item => [
+    item.symbol,
+    () => {
+      nav.push('quote')
+      openFavorite(item)
+    }
+  ])
+  if (voiceEnabled()) {
+    choices.push(['Add favorite (voice)', () => { nav.push('setting'); g2Voice.startVoiceFavorite() }])
+  }
+  menu.open({ label: 'Favorites', title: 'Tap for quote', rows: [], wide: true }, choices, goBack, offset)
 }
 
 function openHomeMenu() {
@@ -409,8 +455,14 @@ function showHome() {
     if (data.holdings.length) options.push(['Holdings', () => { nav.push('holdings'); openHoldings() }])
     if (data.period && data.holdings.some(hasUSChart)) options.push(['Movers', () => { nav.push('movers'); setMode('movers') }])
   }
-  if (favorites.items.length) options.push(['Favorites', () => { nav.push('favorites'); openFavorites() }])
-  options.push(['Overview', () => { nav.push('overview'); setMode('overview') }], ['Quotes & charts', resumeMarket])
+  if (favorites.items.length || voiceEnabled()) {
+    options.push(['Favorites', () => { nav.push('favorites'); openFavorites() }])
+  }
+  options.push(['Overview', () => { nav.push('overview'); setMode('overview') }])
+  if (voiceEnabled()) {
+    options.push(['Voice search', () => { nav.push('quote'); g2Voice.startVoiceSearch() }])
+    options.push(['Add holding (voice)', () => { nav.push('setting'); g2Voice.startVoiceHolding() }])
+  }
   options.push(['Exit…', confirmExit])
   menu.open(portfolioPanel(data), options, goBack)
 }
@@ -454,13 +506,13 @@ function openMenu() {
 
 function search(text: string) {
   query.value = text
+  searchAutocomplete.hide()
   if (/^(show (my )?)?portfolio[.!]?$/i.test(text.trim())) {
     nav.reset()
     setMode('portfolio')
     return
   }
-  const ticker = text.trim().toUpperCase()
-  const match = findMarket(text) ?? (/^[A-Z][A-Z0-9.-]{0,5}$/.test(ticker) ? ticker : undefined)
+  const match = findMarket(text) ?? normalizeTicker(text)
   if (!match) {
     searchStatus.textContent = 'Enter a US stock or ETF, such as “Apple” or “SPY”.'
     return
@@ -470,6 +522,71 @@ function search(text: string) {
   populateSymbols(match)
   setMode('market')
   window.scrollTo(0, 0)
+}
+
+const searchAutocomplete = bindStockAutocomplete(query, element('searchSuggestions'), entry => {
+  search(entry.symbol)
+})
+
+let activeChartVoice: VoiceCaptureSession | undefined
+const voiceSearchBtn = element<HTMLButtonElement>('voiceSearch')
+const addFromChartBtn = element<HTMLButtonElement>('addFromChart')
+
+addFromChartBtn.onclick = () => {
+  const ticker = symbol.value
+  const seedPrice = lastClosePrice
+  nav.reset()
+  setMode('portfolio')
+  dashboard.prefillHolding(ticker, seedPrice)
+}
+
+voiceSearchBtn.onclick = async () => {
+  if (activeChartVoice) {
+    const pending = activeChartVoice
+    activeChartVoice = undefined
+    voiceSearchBtn.disabled = true
+    voiceSearchBtn.removeAttribute('data-recording')
+    searchStatus.textContent = 'Recognizing…'
+    try {
+      const transcript = await pending.finish()
+      search(transcript)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Check microphone access.'
+      searchStatus.textContent = /cancelled/i.test(msg) ? '' : msg
+    } finally {
+      voiceSearchBtn.disabled = false
+    }
+    return
+  }
+  if (!voiceEnabled()) {
+    nav.reset()
+    setMode('portfolio')
+    dashboard.promptForVoiceKey()
+    return
+  }
+  try {
+    voiceSearchBtn.setAttribute('data-recording', 'true')
+    searchStatus.textContent = 'Listening… say a US stock or ETF, then tap the mic again.'
+    activeChartVoice = await startVoiceCapture({
+      bridge: output.bridge,
+      source: 'auto',
+      onInterim: text => { searchStatus.textContent = 'Hearing: “' + text + '”' },
+      onAutoFinish: async promise => {
+        activeChartVoice = undefined
+        voiceSearchBtn.removeAttribute('data-recording')
+        try {
+          search(await promise)
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Voice search failed.'
+          if (!/cancelled/i.test(msg)) searchStatus.textContent = msg
+        }
+      }
+    })
+  } catch (err) {
+    activeChartVoice = undefined
+    voiceSearchBtn.removeAttribute('data-recording')
+    searchStatus.textContent = err instanceof Error ? err.message : 'Check microphone access.'
+  }
 }
 
 const overview = marketOverview(element('indices'), frame => render(frame, ''), ticker => {
@@ -496,7 +613,12 @@ const dashboard = portfolio((frame, status, stats) => {
 }, selection => {
   nav.reset('home', 'holdings', 'quote')
   openHolding(selection)
-}, openHomeMenu)
+}, openHomeMenu, {
+  getBridge: () => output.bridge,
+  onVoiceStateChange: () => {
+    if (nav.screen === 'home' && menu.active) showHome()
+  }
+})
 const movers = moversView(element('moverList'), frame => render(frame, ''), holding => {
   if (nav.screen === 'movers') nav.push('quote')
   openHolding({ holding, fromMovers: true })
@@ -552,7 +674,13 @@ function showBar(bar: Candle) {
 }
 
 function cancelMarket() {
+  if (activeChartVoice) {
+    activeChartVoice.cancel()
+    activeChartVoice = undefined
+    voiceSearchBtn.removeAttribute('data-recording')
+  }
   stopQuotes()
+  lastClosePrice = undefined
   element('liveQuote').hidden = true
   clearTimeout(refresh)
   request?.abort()
@@ -645,6 +773,7 @@ function selectMarket(refreshOnly = false) {
       saveChart()
       error.textContent = ''
       const last = bars[bars.length - 1]
+      lastClosePrice = last.close
       const status = 'Fintable · Historical bars · May be delayed'
       redraw = () => {
         const basis = basisToggle.checked ? average : undefined
@@ -698,7 +827,7 @@ function selectMarket(refreshOnly = false) {
     element('fullSymbol').textContent = market
     element('change').textContent = percent + ' in ' + label
     element('change').className = change < 0 ? 'loss' : change > 0 ? 'gain' : ''
-    phoneChart = plot(element('plot'), bars, label, style, false, 32, indicator, basis)
+    phoneChart = plot(element('plot'), bars, label, style, false, visibleBars, indicator, basis)
   }
   void load()
 }
@@ -708,6 +837,7 @@ function setMode(value: string) {
   menu.close()
   showAlerts(false)
   element('favorite').hidden = true
+  addFromChartBtn.hidden = value !== 'market'
   bell.hidden = true
   dashboard.stop()
   overview.stop()
@@ -838,6 +968,7 @@ setMode('portfolio')
 openHomeMenu()
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    stopVoice()
     if (mode === 'market') cancelMarket()
     dashboard.pause()
     overview.pause()

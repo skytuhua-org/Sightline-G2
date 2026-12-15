@@ -9,7 +9,7 @@ import { message } from '../src/display.ts'
 
 const page = {
   panel: { label: 'Portfolio', title: '$124,500', rows: [['Cash', '$14,200']] },
-  items: ['Portfolio', 'Holdings', 'Quotes & charts']
+  items: ['Portfolio', 'Holdings', 'Overview']
 }
 
 function setup(t, rejectPatch = false, hangMethod) {
