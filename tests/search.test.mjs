@@ -15,3 +15,13 @@ test('company names and spelled tickers select a single supported market', () =>
   assert.equal(findMarket('Apple and Amazon'), undefined)
   assert.equal(findMarket('Pineapple'), undefined)
 })
+
+test('a supported ticker without a company alias still matches safely', () => {
+  stocks.push('ZZZ')
+  try {
+    assert.equal(findMarket('ZZZ'), 'ZZZ')
+    assert.equal(findMarket('show z z z please'), 'ZZZ')
+  } finally {
+    stocks.pop()
+  }
+})

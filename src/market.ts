@@ -36,23 +36,26 @@ export async function stockHistory(symbol: string, minutes: number, signal: Abor
     timeframe: frame, limit: '1000', start: start.toISOString().slice(0, 10), end: today.toISOString().slice(0, 10)
   })
   const url = 'https://fintable.io/api/v2/prices/' + symbol + '/history?'
-  let response = await fetch(url + params, { signal })
-  if (!response.ok) throw Error('Fintable history unavailable for this symbol. Try another interval.')
-  let { data } = await response.json()
-  // History is oldest first. Narrow a capped minute window to the latest session.
-  if (minutes === 1 && data?.bars?.length === 1000) {
-    data = undefined
+  let data
+  // Minute charts need only the latest session. Query the current day directly instead
+  // of paying for a broad capped scan before the same narrow request on every refresh.
+  if (minutes === 1) {
     for (let offset = 0; offset < days; offset++) {
       const date = new Date(today.getTime() - offset * 86400000).toISOString().slice(0, 10)
       params.set('start', date)
-      response = await fetch(url + params, { signal })
+      params.set('end', date)
+      const response = await fetch(url + params, { signal, redirect: 'error', referrerPolicy: 'no-referrer' })
       if (response.status === 404) continue
       if (!response.ok) throw Error('Fintable minute bars unavailable.')
       data = (await response.json()).data
-      if (data?.bars?.length >= 2 && data.bars.length < 1000) break
+      if (data?.bars?.length >= 2) break
       data = undefined
     }
     if (!data) throw Error('Recent minute bars unavailable. Choose another interval.')
+  } else {
+    const response = await fetch(url + params, { signal, redirect: 'error', referrerPolicy: 'no-referrer' })
+    if (!response.ok) throw Error('Fintable history unavailable for this symbol. Try another interval.')
+    data = (await response.json()).data
   }
   if (data?.symbol !== symbol || data.timeframe !== frame || data.currency !== 'USD' || !Array.isArray(data.bars)) {
     throw Error('Unexpected stock history response.')

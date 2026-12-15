@@ -40,6 +40,32 @@ function messageLayout(title: string, detail: string) {
 export type Action = 'tap' | 'back' | 'hold' | 'release' | 'cancel' | 1 | -1 | { select: number }
 type Target = { kind: 'image', frame: HTMLCanvasElement } | { kind: 'list', page: MenuPage }
 
+const transportTimeout = 8000
+
+async function boundedTransport<T>(call: Promise<T>, label: string, lateSettled?: () => void): Promise<T> {
+  let timer: number | undefined
+  let timedOut = false
+  const timeoutError = Error(label + ' timed out')
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => {
+      timedOut = true
+      reject(timeoutError)
+    }, transportTimeout)
+  })
+  call.then(
+    () => { if (timedOut) lateSettled?.() },
+    () => { if (timedOut) lateSettled?.() }
+  )
+  try {
+    return await Promise.race([call, timeout])
+  } catch (error) {
+    if (error === timeoutError) timedOut = true
+    throw error
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer)
+  }
+}
+
 export function glasses(
   status: (text: string, ready: boolean) => void,
   gesture: (action: Action) => void,
@@ -57,7 +83,13 @@ export function glasses(
   let retry: number | undefined
   let lastBack = 0
   let lastPage: MenuPage | undefined
+  let failures = 0
+  let watchdog: number | undefined
   const sent: (Uint8Array | undefined)[] = [undefined, undefined, undefined, undefined]
+  // PNG bytes are a pure function of frame pixels, and frames are never mutated after
+  // being shown. Keep tiles per immutable canvas so returning to a cached frame does
+  // not encode it again; the sent[] byte dedupe decides what the glasses still need.
+  const encodedFrames = new WeakMap<HTMLCanvasElement, Uint8Array[]>()
 
   function sameBytes(a: Uint8Array | undefined, b: Uint8Array) {
     if (!a || a.length !== b.length) return false
@@ -67,11 +99,14 @@ export function glasses(
 
   async function applyPage(host: EvenAppBridge, config: object) {
     if (!created) {
-      const result = await host.createStartUpPageContainer(new CreateStartUpPageContainer(config))
+      const result = await transport(
+        host.createStartUpPageContainer(new CreateStartUpPageContainer(config)), 'createStartUpPageContainer')
       if (result !== StartUpPageCreateResult.success) throw Error('G2 setup failed')
       created = true
     } else {
-      if (!await host.rebuildPageContainer(new RebuildPageContainer(config))) throw Error('Rebuild failed')
+      if (!await transport(host.rebuildPageContainer(new RebuildPageContainer(config)), 'rebuildPageContainer')) {
+        throw Error('Rebuild failed')
+      }
     }
     sent.fill(undefined)
     lastPage = undefined
@@ -82,10 +117,32 @@ export function glasses(
     return !active || !connected || rebuild || !!latest
   }
 
+  function lateTransportSettlement() {
+    lastPage = undefined
+    sent.fill(undefined)
+    rebuild = created
+    if (connected && active) refresh()
+  }
+
+  // The watchdog detects a flush with no progress. Every transport operation is already
+  // bounded, so re-arming it as each operation starts keeps legitimate serialized work
+  // (patch chains, four slow tile sends) from tripping it while a genuine standstill
+  // (an encode that never resolves, a transport that escapes its bound) still will.
+  function armWatchdog() {
+    if (watchdog === undefined) return
+    window.clearTimeout(watchdog)
+    watchdog = window.setTimeout(() => status('G2 stalled · reopen in Even Hub', false), 17000)
+  }
+
+  function transport<T>(call: Promise<T>, label: string) {
+    armWatchdog()
+    return boundedTransport(call, label, lateTransportSettlement)
+  }
+
   async function sendImage(host: EvenAppBridge, part: ImageContainerProperty, imageData: Uint8Array) {
-    const result = await host.updateImageRawData(new ImageRawDataUpdate({
+    const result = await transport(host.updateImageRawData(new ImageRawDataUpdate({
       containerID: part.containerID, containerName: part.containerName, imageData
-    }))
+    })), 'updateImageRawData')
     if (result !== ImageRawDataUpdateResult.success) throw Error(result)
   }
 
@@ -113,7 +170,7 @@ export function glasses(
           for (const { containerID, containerName, content } of changes) {
             if (superseded()) return
             const update = new TextContainerUpgrade({ containerID, containerName, content })
-            if (!await host.textContainerUpgrade(update).catch(() => false)) {
+            if (!await transport(host.textContainerUpgrade(update), 'textContainerUpgrade').catch(() => false)) {
               patched = false
               break
             }
@@ -134,7 +191,7 @@ export function glasses(
     if (!bridge || busy || !connected || !active || !latest || retry !== undefined) return
     busy = true
     const host = bridge
-    const watchdog = window.setTimeout(() => status('G2 stalled · reopen in Even Hub', false), 15000)
+    watchdog = window.setTimeout(() => status('G2 stalled · reopen in Even Hub', false), 17000)
     try {
       while (latest && connected && active) {
         const target = latest
@@ -156,29 +213,38 @@ export function glasses(
           await applyPage(host, imageLayout)
         }
         if (superseded()) continue
-        const encoded = await Promise.all(tiles.map(async part => {
-          const tile = canvas(288, 144)
-          tile.getContext('2d')!.drawImage(target.frame, part.xPosition!, part.yPosition!, 288, 144, 0, 0, 288, 144)
-          return new Uint8Array(await (await png(tile)).arrayBuffer())
-        }))
+        let encodedTiles = encodedFrames.get(target.frame)
+        if (!encodedTiles) {
+          encodedTiles = await Promise.all(tiles.map(async part => {
+            const tile = canvas(288, 144)
+            tile.getContext('2d')!.drawImage(target.frame, part.xPosition!, part.yPosition!, 288, 144, 0, 0, 288, 144)
+            return new Uint8Array(await (await png(tile)).arrayBuffer())
+          }))
+          encodedFrames.set(target.frame, encodedTiles)
+        }
         for (let i = 0; i < tiles.length; i++) {
           if (superseded()) break
-          const bytes = encoded[i]
+          const bytes = encodedTiles[i]
           if (sameBytes(sent[i], bytes)) continue
           await sendImage(host, tiles[i], bytes)
           sent[i] = bytes
         }
         if (!superseded()) status('G2 · sent', true)
       }
+      failures = 0
     } catch {
-      status('G2 · retrying', false)
       rebuild = created
+      status('G2 · retrying', false)
+      failures++
+      // The first retry is quick because most transport errors are momentary.
+      // Consecutive failures fall back to the original spaced cadence.
       retry = window.setTimeout(() => {
         retry = undefined
         refresh()
-      }, 4000)
+      }, failures === 1 ? 1000 : 4000)
     } finally {
-      clearTimeout(watchdog)
+      window.clearTimeout(watchdog)
+      watchdog = undefined
       busy = false
       if (latest && connected && active) void flush()
     }
@@ -213,6 +279,23 @@ export function glasses(
       }
     })
     host.onEvenHubEvent(event => {
+      const inputs = [event.sysEvent, event.textEvent].filter(input => input !== undefined)
+      const lifecycleType = inputs.map(input => input.eventType).find(type =>
+        type === Event.FOREGROUND_ENTER_EVENT || type === Event.FOREGROUND_EXIT_EVENT ||
+        type === Event.SYSTEM_EXIT_EVENT || type === Event.ABNORMAL_EXIT_EVENT
+      )
+      if (lifecycleType === Event.FOREGROUND_ENTER_EVENT) {
+        active = true
+        rebuild = created
+        refresh()
+        return
+      }
+      if (lifecycleType !== undefined) {
+        active = false
+        gesture('cancel')
+        return
+      }
+      if (!active) return
       if (event.listEvent) {
         const type = event.listEvent.eventType ?? Event.CLICK_EVENT
         if (type === Event.CLICK_EVENT) {
@@ -224,7 +307,7 @@ export function glasses(
         }
         return
       }
-      const input = event.sysEvent ?? event.textEvent
+      const input = inputs[0]
       if (!input) return
       switch (input.eventType ?? Event.CLICK_EVENT) {
         case Event.SCROLL_TOP_EVENT: gesture(-1); break
@@ -233,17 +316,6 @@ export function glasses(
         case Event.LONG_PRESS_EVENT: gesture('hold'); break
         case Event.LONG_PRESS_RELEASE_EVENT: gesture('release'); break
         case Event.DOUBLE_CLICK_EVENT: emitBack(); break
-        case Event.FOREGROUND_EXIT_EVENT:
-        case Event.SYSTEM_EXIT_EVENT:
-        case Event.ABNORMAL_EXIT_EVENT:
-          active = false
-          gesture('cancel')
-          break
-        case Event.FOREGROUND_ENTER_EVENT:
-          active = true
-          rebuild = created
-          refresh()
-          break
       }
     })
     refresh()

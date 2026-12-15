@@ -1,8 +1,42 @@
 # Sightline for Even G2
 
-Sightline runs on your phone in Even Hub and displays US stocks and IBKR portfolio estimates on Even G2. Sightline draws up to 48 bars on the 576 × 288 display using TradingView Lightweight Charts. No TradingView subscription is required.
+Sightline is an open-source Even Hub app that puts US stock quotes, charts and your brokerage portfolio on Even G2 glasses. It runs on your phone inside the Even Realities app and drives the 576 × 288 glasses display over Bluetooth — up to 48 candlesticks drawn with TradingView Lightweight Charts, plus native menus for portfolio stats, holdings, movers and alerts. No TradingView subscription is required.
 
-## G2 menus
+Sightline has no accounts, no backend and no analytics. Portfolios come from broker CSV/XML exports you import yourself, or from an optional read-only IBKR Flex sync. Your portfolio data is never uploaded anywhere; the only outbound traffic is price lookups (stock symbols) to Fintable or Finnhub, Flex tokens to IBKR, and charts you choose to open on TradingView. See [Privacy and data flow](#privacy-and-data-flow).
+
+## Features
+
+- **Portfolio on your glasses** — net liquidation, daily/unrealized/realized P&L, cash and margin figures from your imported report, browsable in paged native panels.
+- **Holdings, quotes and charts** — swipe through positions, open a quote, then a candlestick or line chart with 6–48 bars at 1m, 5m, 15m, 1h or 1D intervals.
+- **Broker-neutral import** — IBKR Activity Statement CSV and Flex XML, positions CSVs from Fidelity, Schwab and other brokers, activity-history CSVs from eight brokers, and a manual column-mapping fallback. [Full matrix](#import-a-portfolio).
+- **Optional live estimates** — a free personal Finnhub key reprices up to 50 US positions in near real time, clearly labeled as estimates.
+- **Market overview** — SPY, QQQ and up to two of your largest eligible US positions with 20-day sparklines.
+- **Portfolio movers** — ranks your holdings by daily close change since the report end date.
+- **Favorites** — star stocks on the phone or glasses, reorder them, swipe through them on G2.
+- **Price alerts** — up to five one-shot targets stored on the phone, checked once a minute while Sightline is open and visible, shown on phone and glasses.
+- **Chart indicators and cost basis** — SMA 20, RSI 14 or Volume (one at a time), plus a dashed average-cost line when the holding and chart currency match.
+- **Snapshots** — display a static PNG, JPEG or WebP chart image (up to 8 MiB) saved with TradingView's camera tool.
+
+US stock history comes from [Fintable](https://fintable.io/docs) and covers IEX trades; it may be cached or delayed. Charts and quotes are for US-listed stocks and ETFs in USD — there is no crypto, forex or non-US market support.
+
+## Install Sightline
+
+Sightline is not yet listed in the public Even Hub app catalog. You install it as a **private build** tied to your own Even Hub developer account — the same sideloading path Even documents for personal apps.
+
+You need: Even G2 glasses, the Even Realities phone app 2.2.10 or later, and an Even Hub developer account.
+
+1. Pair your G2 in the Even Realities app.
+2. Download `Sightline-x.y.z.ehpk` and `Sightline-x.y.z.ehpk.sha256` from [GitHub Releases](https://github.com/skytuhua-org/Sightline-G2/releases), or build them yourself with `npm run package` (see [Development](#development)).
+3. Verify the download before installing: `certutil -hashfile Sightline-x.y.z.ehpk SHA256` on Windows or `shasum -a 256 Sightline-x.y.z.ehpk` on macOS/Linux should match the `.sha256` file.
+4. Open the [Even Hub portal](https://hub.evenrealities.com/login), go to your project's **Builds** tab and upload the `.ehpk`. It appears under **Private builds**. **Package IDs are globally unique:** if the portal rejects `com.skytuhua.sightline` as already taken, change `package_id` in `app.json` to a unique reverse-DNS name you control and rebuild.
+5. On your phone open **Even Hub → Me → Apps → Private builds → Install**, then launch Sightline from the phone.
+6. Optional: to start Sightline from the **glasses menu** instead of the phone, promote the build from Private to Beta in the portal, add your Even account to the testing group, accept the email invite and install under Beta tester. [Even beta testing](https://hub.evenrealities.com/docs/test/beta-testing)
+
+Private builds are tied to your own account; sharing a build with other people requires the Beta path. iOS can suspend private builds when the phone is locked — keep the Even app running, and expect to relaunch after long lock periods. [Even lifecycle](https://hub.evenrealities.com/docs/build/background-lifecycle)
+
+## Using Sightline: phone and glasses together
+
+The phone is where you import portfolios, search tickers, enter keys and pick settings. The glasses are for glanceable browsing — every screen is usable without touching the phone.
 
 | Home | Zoom |
 | --- | --- |
@@ -12,73 +46,114 @@ Sightline runs on your phone in Even Hub and displays US stocks and IBKR portfol
 | --- | --- |
 | ![Native holdings list](docs/g2-holdings.png) | ![Native quote and average cost](docs/g2-quote.png) |
 
-Even Hub simulator captures use sample data. Home shows the destinations available with your current report and favorites.
+Even Hub simulator captures use sample data.
 
 | Gesture | On G2 |
 | --- | --- |
 | Swipe | Move through a list. On a quote, browse the next or previous symbol in that group. |
-| Tap | Select a row or open options for the current quote or chart. |
-| Double tap | Go back one step. A chart returns to its quote. From Home, return to portfolio stats. From stats, open the exit prompt. |
-| Hold | Jump to Home from a list, quote, chart, or snapshot. |
+| Tap | Select a row, or open options for the current quote or chart. |
+| Double tap | Go back one step. A chart returns to its quote; a quote returns to its list. |
+| Hold | Jump to Home from a list, quote, chart or snapshot. |
 
-Tap portfolio stats to open Home. Choose **Exit…** to open the [exit prompt](docs/g2-exit.png). **Cancel** is selected first. Double tap or tap **Cancel** to go back. Only **Confirm exit** closes Sightline.
+Double tap retraces the screens you actually opened. For example, from **Favorites → MSFT → Show chart**, changing zoom and swiping to another stock keeps you in the chart; double tap once for that stock's quote and again for Favorites. If a picker is open, double tap cancels it; applying a setting closes the picker and options together.
 
-Double tap retraces the screens you opened. For example, from **Favorites → MSFT → Show chart**, changing zoom and swiping to another stock keeps you in the chart. Double tap once for that stock’s quote and again for Favorites. If a picker is still open, double tap cancels it and returns to options. Applying a setting closes the picker and options together.
+From portfolio stats, tap to open **Home**: Holdings, Movers, Favorites, Overview, Quotes & charts and **Exit…**. The exit prompt selects **Cancel** first — only **Confirm exit** closes Sightline. Holdings remembers how you arrived: swiping in from stats returns to stats, opening from Home returns to Home, and a quote restores the exact list page you left. If you remove the last favorite, Back skips the empty list.
 
-Holdings remembers how you got there. Swiping in from portfolio stats returns you to the same stats page. Choosing Holdings from Home returns you to Home. Returning from a quote restores the list page you opened, even after a foreground refresh. If you remove the last favorite, Back skips the empty list.
+To compare positions, open **Holdings**, tap a symbol and swipe through the other supported holdings. **Movers**, **Favorites** and **Overview** each keep their own browsing order. Tap or double tap to dismiss a price alert.
 
-To compare positions, open **Holdings**, tap a symbol and swipe through the other supported holdings. Double tap to return to the list. **Movers**, **Favorites** and **Overview** each keep their own browsing order. Tap or double tap to dismiss a price alert.
+## Import a portfolio
 
-## Use just your iPhone and G2
+On the phone, open **Portfolio → Import portfolio file** (or **Paste CSV text**). Files up to 10 MB are decoded as UTF-8 with a Windows-1252 fallback and parsed entirely on the device. **PDF and Excel files are not supported** — export or re-save the data as CSV (for Questrade, save the native xlsx export as CSV first).
 
-For a phone-only IBKR snapshot without a manual CSV upload, see [Set up Sync from IBKR Flex](IBKR.md#phone-only-ibkr-snapshots).
+### Supported formats
 
-1. Pair G2 in Even Realities 2.2.10 or later. Upload **Sightline.ehpk** in the [Even Hub portal](https://hub.evenrealities.com/login). If the portal assigns a different package ID, update app.json and rebuild using the Develop instructions below.
-2. For a private build use **Even Hub → Me → Apps → Private builds → Install** and launch from the phone. For the glasses menu, promote the build from Private to Beta in Builds. Add your Even account under Testing group, accept the email invite, check that your status is Active, then install under Beta tester. [Beta instructions](https://hub.evenrealities.com/docs/test/beta-testing)
-3. On G2, select **Quotes & charts** to browse symbols. Tap a quote to change the interval, add or remove a favorite, or choose **Show chart**. Tap the chart for interval, zoom, indicator, style and applicable cost basis controls. Choose **Zoom** for 6, 12, 24 (default), 36 or 48 bars. On your phone, **Charts** lets you search for a specific ticker. Fewer bars give you wider candles. The percentage compares the last candle's close with its open. Hollow candles rise and filled candles fall.
-4. In IBKR Mobile, save an English single-account Activity Statement as CSV with NAV, Open Positions, Financial Instrument Information and the Realized & Unrealized Performance Summary. In Sightline choose **Portfolio → Import IBKR statement** or **Paste statement text**. The portfolio reflects the statement period. Import a newer statement to update it. When local storage is available, Sightline keeps the parsed snapshot on this device until you clear it. [IBKR Mobile statements](https://www.ibkrguides.com/iphone/statements.htm)
-5. Swipe from portfolio stats to browse the holdings list. Tap a highlighted holding to open its quote, then double tap to return. On your phone, tap a position to expand its details or tap **Chart** beside it. The public feed needs a recognizable US listing in USD. Opening a chart sends that ticker to the price provider.
+Positions CSVs are preferred: they reflect what you actually hold, including transferred-in shares. Activity-history imports reconstruct positions from executed stock buys and sells, so they are **estimates that require complete history since the positions were opened** — quantities and average cost only, with no cash, NAV or prices. Sightline is single-account: files that mix several accounts are rejected wherever the format makes that detectable. Always export one account at a time.
 
-### Optional live US stock prices
+| Broker | Positions CSV | Activity history CSV | Notes |
+| --- | --- | --- | --- |
+| Interactive Brokers | Verified — Activity Statement CSV or Flex XML | — | Richest import: balances, NAV, realized/unrealized P&L. [Setup](#interactive-brokers) |
+| Fidelity | Verified | Verified | |
+| Charles Schwab | Verified | Verified | Export one account at a time |
+| E*TRADE | Verified generic layout | — | |
+| Merrill Edge | Verified generic layout | — | Real exports omit cost basis, so average cost can be empty |
+| Robinhood | — | Verified | |
+| Webull | — | Verified | |
+| tastytrade | Not reliably supported | Verified for current exports | Older tastyworks-era activity exports are not recognized |
+| Firstrade | — | Verified | |
+| Moomoo | Unverified | Verified for the combined fill history | Positions exports may misclassify option rows; prefer the activity export |
+| Questrade | Unverified | Corroborated layout, not confirmed against a raw export | Native export is xlsx — save as CSV first |
+| TradeStation | Unverified | — | No public sample of the positions layout could be confirmed |
+| Vanguard | Recognized — positions-only and common combined exports | — | Combined files import positions before the transaction section; Vanguard transactions, cost basis and currency are not imported |
+| Any other broker | May auto-detect, or use manual column mapping | — | Mapping is positions-only; symbol and quantity columns are required |
 
-After importing a statement or syncing Flex, open **Portfolio → Live US prices · Finnhub**. Enter a [free personal Finnhub key](https://finnhub.io/register) and tap **Start quotes**. Enter only a Finnhub key. The phone sends stock symbols and this key to Finnhub over encrypted connections. The key is included in request URLs, so keep network logs private. Sightline keeps the key in memory until you stop quotes, clear the statement or leave the page.
+"Verified" means the parser layout was checked against real or documented export samples. "Unverified" means the export may auto-detect through the generic positions layout but can import incomplete data — treat results with care or use manual mapping. "—" means there is no verified support for that export kind; a positions CSV may still auto-detect or import through manual mapping.
 
-The portfolio follows the first 50 distinct supported US symbols. Opening a US stock switches the subscription to that symbol. A [single trade stream](https://finnhub.io/docs/api/websocket-trades) supplies trade updates, batched for display every two seconds. The holdings menu freezes values when opened to preserve scroll focus. Select a row for ongoing quotes. Charts, overview, movers and alerts still use their original price sources.
+Rules that apply to every broker:
 
-The [free plan](https://finnhub.io/pricing) allows 60 HTTP calls per minute. One request per symbol seeds the previous close. Calls are spaced at least 1.25 seconds apart in the running app. If streaming is blocked, snapshots refresh roughly every five seconds for a single symbol or over a minute for 50. A rate-limit response pauses HTTP requests for at least 61 seconds. Other apps using the same key can consume its allowance.
+- **Equity positions only.** IBKR positions reports may include signed short stock rows; other positions CSVs and all activity-history reconstruction reject shorts rather than guess sign or cost conventions. Option rows are skipped where recognized, but bonds, CDs, crypto and other non-equity rows are not reliably classified and may import as stock-like rows or be skipped.
+- **Corporate actions, transfers and short sales** in an activity history either stop the import with an explanation or invalidate the reconstruction. When in doubt, use a positions CSV.
+- **Duplicate or repeated sections** (pagination, multi-section exports) are rejected rather than silently double-counted. Export one positions table at a time.
+- Charts, quotes and live estimates are only available for US-listed USD stocks; other currencies and exchanges import as positions but show no chart.
 
-Quotes older than two minutes drop out of estimates, including during market closures. Daily P&L uses report quantity times the difference from previous close. Unrealized P&L adjusts reported unrealized gains by the change since the mark, or uses average cost when available. Estimated net liquidation adjusts statement NAV by changes in position value. Account estimates require a USD account and fresh prices for every position. Cash and realized P&L remain dated. New trades, transfers, fees, FX movements and corporate actions can invalidate these estimates. Sync a new report to update quantities and cost basis.
+If a positions CSV is not recognized, Sightline offers **manual column mapping**: choose the symbol and quantity columns (price, market value, average cost, name and currency are optional) and import positions only. The raw CSV text stays in memory and is never saved.
 
-**Overview** shows SPY, QQQ and up to two other eligible US stocks ranked by absolute position value in your imported statement. Each sparkline covers up to 20 trading days. Daily change compares the two latest daily closes. Swipe to select a row and tap for its quote. Double tap to return.
+## Interactive Brokers
 
-**Favorites, movers, alerts, indicators and cost basis** work directly on iPhone and G2:
-- **Favorites** — Star a chart on iPhone or choose **Add favorite** from a G2 quote, reorder them under **Overview**, and swipe through your saved list on G2.
-- **Portfolio movers** — Open **Movers since statement** from an imported portfolio or **Home → Movers** on G2 to rank eligible US stocks by unadjusted daily close change since the statement end date (ten holdings per batch, with a prompt to check more).
-- **Price alerts** — Tap the bell icon on a US stock chart to save up to five one-shot targets locally. Alerts check once per minute while Sightline is visible and display a notification on iPhone and G2.
-- **Chart indicators** — Choose **SMA 20**, **RSI 14**, or **Volume** (one at a time) from the phone picker or G2 chart menu.
-- **Cost basis line** — Holding charts display a dashed **Avg** line at your per-share average cost when the holding and chart currency match. Toggle it on the phone or in the G2 chart menu.
+Sightline started as an IBKR app and supports it most deeply. Two paths:
 
-US stock history comes from [Fintable](https://fintable.io/docs) and covers IEX trades. It may be cached or delayed. Sightline checks every minute at 1m, 5m, 15m, 1h and 1D. **Snapshot** displays a static chart image saved with TradingView's camera button.
+- **Activity Statement CSV** — in IBKR Mobile or Client Portal, save an English single-account Activity Statement as CSV including Net Asset Value, Open Positions, Financial Instrument Information and the Realized & Unrealized Performance Summary, then import it. The portfolio reflects the statement period; import a newer statement to update it. [IBKR Mobile statements](https://www.ibkrguides.com/iphone/statements.htm)
+- **Flex Web Service sync** — a phone-only, read-only snapshot you can refresh without a desktop or a manual download. Setup takes a few minutes in Client Portal: see [IBKR.md — Interactive Brokers setup](IBKR.md).
 
-Keep Even running. iOS can suspend updates when locked or backgrounded, especially on private builds. Sightline refreshes markets and portfolios on return and remembers the standalone chart settings when storage is available. [Even lifecycle](https://hub.evenrealities.com/docs/build/background-lifecycle)
+## Optional live US stock prices
 
-[Even local testing](https://hub.evenrealities.com/docs/test/local-testing) · [Private build installation](https://hub.evenrealities.com/docs/test/private-testing) · [TradingView snapshots](https://www.tradingview.com/support/solutions/43000482537-how-to-share-a-snapshot/)
+After importing, open **Portfolio → Live US prices · Finnhub**, enter a [free personal Finnhub key](https://finnhub.io/register) and tap **Start quotes**. Enter only a Finnhub key — never your IBKR token. The phone sends stock symbols and this key to Finnhub over encrypted connections; the key travels in request URLs, so keep network logs private. Sightline keeps the key in memory only, until you stop quotes, clear the portfolio or close or reload the app page.
 
-## Develop
+The portfolio follows the first 50 distinct supported US symbols. A [single trade stream](https://finnhub.io/docs/api/websocket-trades) supplies updates batched every two seconds; opening a US stock switches the subscription to that symbol. The [free plan](https://finnhub.io/pricing) allows 60 HTTP calls per minute — one request per symbol seeds the previous close, spaced at least 1.25 seconds apart, and a rate-limit response pauses HTTP requests for at least 61 seconds. If streaming is blocked, snapshot polling refreshes a single symbol roughly every five seconds, or over a minute for 50. Other apps using the same key consume its allowance.
 
-Use Node 24. Run `npm ci`, `npm run package`, then `npm test`. The package script type-checks, builds the phone assets into dist, and packs the Even Hub app. For local testing run `npm run dev` and point the Even Hub simulator at the Vite address.
+Quotes older than two minutes drop out of estimates, including during market closures. Daily P&L uses report quantity times the difference from previous close. Unrealized P&L adjusts reported unrealized gains by the change since the statement mark, or uses average cost when available. Estimated net liquidation adjusts statement NAV by changes in position value — account-level estimates require a USD account and fresh prices for every position. Cash and realized P&L remain dated. New trades, transfers, fees, FX movements and corporate actions can invalidate these estimates; sync or import a newer report to update quantities and cost basis.
 
-### Testing the phone app
+## Privacy and data flow
 
-After building, serve the static files with `python3 -m http.server 5201 --bind 127.0.0.1 -d dist`. With Playwright and Chromium available, run `node tests/navigation.browser.cjs`, `node tests/phone.browser.cjs`, `node tests/flex.browser.cjs` and `node tests/live.browser.cjs`. Set `CHROMIUM` to a local browser executable if needed. The navigation script also runs the Back sequences in tests/back-paths.cjs. These checks use synthetic prices and reports. No brokerage credentials or market data keys are required.
+Sightline is client-only software. There is no Sightline server, account, analytics or tracking. The app manifest limits network access to a small allowlist, each used only for its stated purpose:
 
-### Checking the glasses display
+| Data | Stays on this device | Sent to |
+| --- | --- | --- |
+| Portfolio files, positions, balances, account numbers | Parsed locally. Saved in device storage **only if you opt in** | Never transmitted |
+| IBKR Flex token and query ID | Memory only — never stored, must be re-entered each sync | IBKR only (`interactivebrokers.com`), in HTTPS request URLs |
+| Finnhub API key | Memory only — paused while the page is hidden; forgotten when quotes stop or the page closes | Finnhub only, in request URLs |
+| Stock symbols you view or hold | — | Fintable (chart history, overview, movers, price-alert checks), Finnhub (live quotes, if enabled) |
+| External links you open | — | TradingView chart URLs can include the symbol; GitHub support receives no app data |
+| Favorites, price alerts, last chart settings | Device storage | Never transmitted |
+| Snapshots you pick | Memory only — never stored or uploaded | Never transmitted |
 
-G2 handles list focus and scrolling locally. Menus, portfolio stats, holdings, movers, market overview, quotes, errors and price alerts use native lists and text. Identical pages are skipped, and a changed heading or value can update in place. Opening a market starts in quote mode. Full charts and snapshots use four image containers and skip unchanged tiles while displayed.
+**Portfolio persistence is opt-in.** New imports live in memory only: they survive while you browse within Sightline, but they are gone when the page is closed or reloaded. Check **Remember portfolio on this device** to keep the parsed portfolio in local storage; unchecking it deletes the stored copy. Portfolios stored by older versions of Sightline keep the box checked until you opt out. **Clear portfolio** removes the in-memory and stored portfolio. Secrets — the Flex token and Finnhub key — are never written to storage under any setting.
 
-For a device check, navigate **Home → Quotes & charts**, tap the quote, choose **Show chart**, then tap the chart and choose **Zoom**. Swipe past the active value and back, select **12 bars**, then reopen Zoom to check the applied value. Double tap back through the menus. Check that a portfolio refresh preserves focus when the list stays the same, and that reconnecting restores the display. The simulator can verify layout and bridge call counts, but Bluetooth latency requires a paired G2.
+Because tokens and keys travel in request URLs to their own providers, avoid sharing network logs or screen recordings of those requests. If a Flex token is exposed, revoke it in IBKR Client Portal.
 
-TradingView Lightweight Charts™  
-Copyright (с) 2025 TradingView, Inc. https://www.tradingview.com/
+## Estimates, not investment advice
 
-Bundled software licenses are in public/THIRD-PARTY.txt.
+Sightline is an independent hobby project and is not affiliated with Even Realities, Interactive Brokers, Finnhub, Fintable, TradingView or any broker. All figures are **estimates for informational purposes only and are not investment advice**. Prices may be delayed, cached or incomplete (IEX trade coverage only). Imported positions can be stale, reconstructed activity histories can be wrong, and live estimates assume your positions have not changed since the report. Always verify quantities, prices and account figures with your broker before making any decision.
+
+## Development
+
+Requires Node 24.
+
+```sh
+npm ci              # install dependencies
+npm run verify      # one build, then unit/browser/simulator checks and exact-dist packaging
+npm test            # unit tests only (node --test)
+npm run test:browser   # build, then Playwright browser integration checks
+npm run test:simulator # build, then Even Hub glasses-simulator checks
+npm run package     # standalone type-check, build and pack without running tests
+```
+
+For local testing run `npm run dev` and point the [Even Hub simulator](https://hub.evenrealities.com/docs/test/local-testing) at the Vite address. The browser suites serve the static build and exercise phone UI, navigation/back paths, broker imports, Flex sync and live quotes with synthetic data — no brokerage credentials or market-data keys are required. Set `CHROMIUM` to a local browser executable if Chromium is not auto-detected.
+
+G2 handles list focus and scrolling locally; menus, stats, holdings, movers, quotes and alerts use native text/list containers, while charts and snapshots use four image tiles and skip unchanged content. Bluetooth latency and reconnection behavior can only be fully verified on paired hardware: navigate **Home → Quotes & charts**, tap a quote, choose **Show chart**, tap the chart and change **Zoom**, then double tap back through the menus and confirm a portfolio refresh preserves list focus.
+
+## License
+
+[MIT](LICENSE) © 2025–2026 Sightline contributors. Bundled third-party software licenses are in [public/THIRD-PARTY.txt](public/THIRD-PARTY.txt).
+
+TradingView Lightweight Charts™
+Copyright (c) 2025 TradingView, Inc. https://www.tradingview.com/

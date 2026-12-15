@@ -38,7 +38,7 @@ export function estimate(source: Portfolio, prices: ReadonlyMap<string, Price>, 
     open += unrealized ?? NaN
     return { ...row, price: price.last, value, daily, unrealized, quoteTime: price.time }
   })
-  const complete = count > 0 && count === holdings.length && source.currency === 'USD'
+  const complete = count === holdings.length && source.currency === 'USD'
   return {
     ...source, holdings, coverage: { count, oldest, complete },
     net: complete && source.net !== null && Number.isFinite(delta) ? source.net + delta : null,
@@ -55,9 +55,11 @@ const prices = new Map<string, Price>()
 
 export function stopQuotes() { stop() }
 export function setKey(value: string) {
+  const next = value.trim()
   stop()
   prices.clear()
-  key = value.trim()
+  if (next !== key) nextAllowed = 0
+  key = next
 }
 export function enabled() { return !!key }
 
@@ -69,13 +71,21 @@ export function watch(symbols: string[], update: Update) {
   let index = 0
   let status = 'Checking Finnhub…'
   let socket: WebSocket | undefined
-  let retry: number
-  let pollTimer: number
+  let retry: number | undefined
+  let pollTimer: number | undefined
+  let tick: number | undefined
   let controller: AbortController | undefined
   let polling = false
   let stopped = false
+  let suspended = false
   let dirty = false
   let lastPaint = 0
+  // Symbols that received a valid REST quote with a previous close. Trades
+  // cannot supply a previous close, so REST seeding continues until one is known.
+  const seeded = new Set<string>()
+  function hidden() {
+    return typeof document !== 'undefined' && !!document.hidden
+  }
   function paint() {
     lastPaint = Date.now()
     dirty = false
@@ -85,20 +95,58 @@ export function watch(symbols: string[], update: Update) {
     }))
     update(selected, status || (socket?.readyState === 1 ? 'Finnhub stream' : 'Finnhub snapshots'))
   }
-  const tick = window.setInterval(() => {
-    if (dirty || Date.now() - lastPaint >= 10000) paint()
-  }, 2000)
-  stop = () => {
-    stopped = true
-    clearInterval(tick)
+  function startTick() {
+    if (tick !== undefined) return
+    tick = window.setInterval(() => {
+      if (dirty || Date.now() - lastPaint >= 10000) paint()
+    }, 2000)
+  }
+  // Once the stream is open and every symbol is seeded, REST polling adds nothing:
+  // trades stream price updates and a symbol without trades has an unchanged quote
+  // timestamp anyway, while previous close is static for the whole day.
+  function streamSeeded() {
+    return socket?.readyState === 1 && list.every(symbol => seeded.has(symbol))
+  }
+  function suspend() {
+    if (suspended) return
+    suspended = true
     clearTimeout(retry)
     clearTimeout(pollTimer)
     controller?.abort()
     socket?.close()
+    if (tick !== undefined) {
+      clearInterval(tick)
+      tick = undefined
+    }
+  }
+  function resume() {
+    if (!suspended) return
+    suspended = false
+    startTick()
+    dirty = true
+    paint()
+    if (!socket || socket.readyState >= 2) stream()
+    pollTimer = window.setTimeout(poll, Math.max(0, nextAllowed - Date.now()))
+  }
+  function onvisibility() {
+    if (stopped) return
+    if (hidden()) suspend()
+    else resume()
+  }
+  const doc = typeof document !== 'undefined' ? document : undefined
+  doc?.addEventListener?.('visibilitychange', onvisibility)
+  stop = () => {
+    stopped = true
+    if (tick !== undefined) clearInterval(tick)
+    clearTimeout(retry)
+    clearTimeout(pollTimer)
+    controller?.abort()
+    socket?.close()
+    doc?.removeEventListener?.('visibilitychange', onvisibility)
     stop = () => {}
   }
   function stream() {
-    if (stopped) return
+    if (stopped || suspended) return
     try {
       socket = new WebSocket('wss://ws.finnhub.io?token=' + encodeURIComponent(key))
     } catch { return } // Some hosts allow only HTTPS requests.
@@ -124,7 +172,7 @@ export function watch(symbols: string[], update: Update) {
       } catch { /* Ignore malformed messages. */ }
     }
     connection.onclose = () => {
-      if (stopped) return
+      if (stopped || suspended) return
       dirty = true
       // Don't leave the slow streaming refresh timer in place after a disconnect.
       if (!polling) {
@@ -137,7 +185,7 @@ export function watch(symbols: string[], update: Update) {
 
   // Seed previous closes and fall back to spaced HTTP quotes if streaming is blocked.
   async function poll() {
-    if (stopped || polling) return
+    if (stopped || polling || suspended || streamSeeded()) return
     polling = true
     const symbol = list[index++ % list.length]
     controller = new AbortController()
@@ -150,8 +198,9 @@ export function watch(symbols: string[], update: Update) {
       const response = await fetch(url, {
         signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer'
       })
-      if (stopped) return
+      if (stopped || suspended) return
       if (response.status === 401 || response.status === 403) {
+        key = ''
         stop()
         prices.clear()
         status = 'Check your Finnhub API key and quote access.'
@@ -164,25 +213,34 @@ export function watch(symbols: string[], update: Update) {
       } else {
         if (!response.ok) throw Error()
         const price = readPrice(await response.json())
-        if (stopped) return
+        if (stopped || suspended) return
         const prior = prices.get(symbol)
-        if (price) prices.set(symbol, prior && prior.time > price.time
-          ? { ...prior, previous: price.previous } : price)
+        if (price) {
+          prices.set(symbol, prior && prior.time > price.time
+            ? { ...prior, previous: price.previous } : price)
+          if (price.previous !== null) seeded.add(symbol)
+        }
         status = ''
       }
     } catch {
-      if (stopped) return
+      if (stopped || suspended) return
       status = 'Quote request failed. Retrying.'
     } finally {
       polling = false
       clearTimeout(timeout)
     }
     dirty = true
+    if (suspended || streamSeeded()) return
     const cycle = socket?.readyState === 1 ? 60000 : 5000
     const delay = index < list.length ? 0 : cycle / list.length
     pollTimer = window.setTimeout(poll, Math.max(delay, nextAllowed - Date.now()))
   }
   paint()
-  stream()
-  pollTimer = window.setTimeout(poll, Math.max(0, nextAllowed - Date.now()))
+  if (hidden()) {
+    suspended = true
+  } else {
+    startTick()
+    stream()
+    pollTimer = window.setTimeout(poll, Math.max(0, nextAllowed - Date.now()))
+  }
 }

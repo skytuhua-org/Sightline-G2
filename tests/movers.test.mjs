@@ -1,9 +1,67 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { loadMovers } from '../src/movers.ts'
+import { setImmediate as drain } from 'node:timers/promises'
+import { loadMovers, moversView } from '../src/movers.ts'
 
 const signal = new AbortController().signal
 const stock = { symbol: 'AMD', exchange: 'NASDAQ', currency: 'USD', price: 100, quantity: 2 }
+
+function fakeElement(tag) {
+  const element = {
+    tag,
+    children: [],
+    attributes: {},
+    className: '',
+    textContent: '',
+    type: '',
+    onclick: null,
+    append(...nodes) { element.children.push(...nodes) },
+    replaceChildren(...nodes) { element.children = [...nodes] },
+    setAttribute(name, value) { element.attributes[name] = value }
+  }
+  if (tag === 'canvas') {
+    element.getContext = () => ({
+      canvas: element,
+      fillRect() {}, fillText() {}, stroke() {}, drawImage() {}, putImageData() {},
+      getImageData() { return { data: new Uint8Array(4) } }
+    })
+    element.toBlob = callback => callback(new Blob(['tile']))
+  }
+  return element
+}
+
+function installDom(t) {
+  globalThis.document = { createElement: fakeElement }
+  globalThis.window = { setTimeout: () => 0, clearTimeout() {} }
+  t.after(() => {
+    delete globalThis.document
+    delete globalThis.window
+  })
+}
+
+async function flushView() {
+  for (let i = 0; i < 6; i++) await drain()
+}
+
+function moversHarness(t) {
+  installDom(t)
+  const state = { screen: 'movers' }
+  const list = fakeElement('div')
+  const shown = []
+  const pages = []
+  const messages = []
+  const opened = []
+  const view = moversView(list,
+    frame => shown.push(frame),
+    holding => opened.push(holding),
+    (title, choices) => {
+      if (state.screen === 'movers') pages.push({ title, choices })
+    },
+    (title, detail) => {
+      if (state.screen === 'movers') messages.push({ title, detail })
+    })
+  return { list, shown, pages, messages, opened, view, state }
+}
 
 function history(symbol, close, day = '2025-05-06') {
   const bars = ['2025-05-02', day].map((date, i) => ({
@@ -73,4 +131,180 @@ test('aborting stops further requests and rejects the result', async t => {
 test('reports a fetch error when every requested symbol fails', async t => {
   t.mock.method(globalThis, 'fetch', async () => { throw Error('offline') })
   await assert.rejects(loadMovers({ period: 'May 5, 2025', holdings: [stock] }, signal), /Check your connection/)
+})
+
+test('a late movers failure cannot overwrite Home through the unguarded frame channel', async t => {
+  const { view, shown, pages, state } = moversHarness(t)
+  let rejectFetch
+  t.mock.method(globalThis, 'fetch', () => new Promise((_, reject) => { rejectFetch = reject }))
+  view.start({ period: 'May 5, 2025', holdings: [stock] })
+  await flushView()
+  assert.equal(shown.length, 1)
+  state.screen = 'home'
+  rejectFetch(Error('offline'))
+  await flushView()
+  assert.equal(shown.length, 1)
+  assert.deepEqual(pages, [])
+})
+
+test('a late empty movers result cannot overwrite Home through the unguarded frame channel', async t => {
+  const { view, shown, pages, state } = moversHarness(t)
+  let resolveFetch
+  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { resolveFetch = resolve }))
+  view.start({ period: 'May 5, 2025', holdings: [stock] })
+  await flushView()
+  assert.equal(shown.length, 1)
+  state.screen = 'home'
+  resolveFetch(history('AMD', 120, '2025-05-05'))
+  await flushView()
+  assert.equal(shown.length, 1)
+  assert.deepEqual(pages, [])
+})
+
+test('a movers failure stays retryable through the guarded native row channel', async t => {
+  const { view, shown, pages } = moversHarness(t)
+  let rejectFetch
+  t.mock.method(globalThis, 'fetch', () => new Promise((_, reject) => { rejectFetch = reject }))
+  view.start({ period: 'May 5, 2025', holdings: [stock] })
+  await flushView()
+  rejectFetch(Error('offline'))
+  await flushView()
+  assert.equal(shown.length, 1)
+  assert.equal(pages.at(-1)?.title, 'Prices unavailable')
+  assert.deepEqual(pages.at(-1)?.choices.map(([label]) => label), ['Retry daily prices'])
+  pages.at(-1).choices[0][1]()
+  await flushView()
+  assert.equal(shown.length, 2)
+})
+
+test('stopping an in-flight movers load still suppresses its late completion', async t => {
+  const { view, shown, pages, list } = moversHarness(t)
+  let rejectFetch
+  t.mock.method(globalThis, 'fetch', () => new Promise((_, reject) => { rejectFetch = reject }))
+  view.start({ period: 'May 5, 2025', holdings: [stock] })
+  await flushView()
+  assert.equal(shown.length, 1)
+  view.stop(false)
+  rejectFetch(Error('offline'))
+  await flushView()
+  assert.equal(shown.length, 1)
+  assert.deepEqual(pages, [])
+  assert.deepEqual(list.children, [])
+})
+
+test('a replacement portfolio invalidates cached movers rows', async t => {
+  const { view, pages } = moversHarness(t)
+  t.mock.method(globalThis, 'fetch', async url => history(new URL(url).pathname.split('/').at(-2), 120))
+  view.start({ period: 'May 5, 2025', holdings: [stock] })
+  await flushView()
+  assert.match(pages.at(-1)?.choices[0]?.[0] ?? '', /^AMD/)
+
+  view.start({ period: 'May 5, 2025', holdings: [{ ...stock, symbol: 'MSFT' }] })
+  await flushView()
+  assert.match(pages.at(-1)?.choices[0]?.[0] ?? '', /^MSFT/)
+  assert.doesNotMatch(pages.at(-1)?.choices.map(([label]) => label).join('\n'), /^AMD/m)
+})
+
+test('loaded movers rows remain browsable while a later batch is loading', async t => {
+  const { view, pages, opened } = moversHarness(t)
+  const holdings = Array.from({ length: 11 }, (_, index) => ({ ...stock, symbol: 'A' + index }))
+  let pending
+  t.mock.method(globalThis, 'fetch', url => {
+    const symbol = new URL(url).pathname.split('/').at(-2)
+    if (symbol === 'A10') return new Promise(resolve => { pending = resolve })
+    return Promise.resolve(history(symbol, 120))
+  })
+  view.start({ period: 'May 5, 2025', holdings })
+  await flushView()
+  assert.equal(pages.at(-1)?.choices.at(-1)?.[0], 'Check more holdings')
+
+  pages.at(-1).choices.at(-1)[1]()
+  await flushView()
+  assert.ok(pending)
+  view.gesture(1)
+  view.gesture('tap')
+  assert.equal(opened[0]?.symbol, 'A0')
+  pending(history('A10', 120))
+  await flushView()
+})
+
+test('cached movers rows and progress survive a failed later batch retry', async t => {
+  const { view, pages, opened } = moversHarness(t)
+  const holdings = Array.from({ length: 11 }, (_, index) => ({ ...stock, symbol: 'A' + index }))
+  const counts = Object.create(null)
+  let failA10 = false
+  t.mock.method(globalThis, 'fetch', async url => {
+    const symbol = new URL(url).pathname.split('/').at(-2)
+    counts[symbol] = (counts[symbol] ?? 0) + 1
+    if (symbol === 'A10' && failA10) throw Error('offline')
+    return history(symbol, 120)
+  })
+  view.start({ period: 'May 5, 2025', holdings })
+  await flushView()
+  assert.equal(pages.at(-1)?.choices.at(-1)?.[0], 'Check more holdings')
+
+  failA10 = true
+  pages.at(-1).choices.at(-1)[1]()
+  await flushView()
+  const failed = pages.at(-1)
+  assert.equal(failed?.title, 'Prices unavailable')
+  const failedLabels = failed?.choices.map(([label]) => label) ?? []
+  assert.match(failedLabels[0] ?? '', /^A0/)
+  assert.ok(failedLabels.includes('Retry daily prices'))
+  failed.choices[0][1]()
+  assert.equal(opened.at(-1)?.symbol, 'A0')
+
+  failA10 = false
+  const retry = failed.choices.find(([label]) => label === 'Retry daily prices')
+  retry[1]()
+  await flushView()
+  assert.equal(counts.A0, 1)
+  assert.equal(counts.A10, 2)
+  const finishedLabels = pages.at(-1)?.choices.map(([label]) => label) ?? []
+  assert.ok(finishedLabels.some(label => label.startsWith('A10')))
+  assert.ok(!finishedLabels.includes('Retry daily prices'))
+  assert.equal(finishedLabels.filter(label => label.startsWith('A0')).length, 1)
+})
+
+test('an empty movers explanation uses the full guarded native message channel', async t => {
+  const { view, pages, messages } = moversHarness(t)
+  const request = t.mock.method(globalThis, 'fetch', async () => history('AMD', 120))
+  view.start({ period: 'May 5, 2025', holdings: [{ ...stock, currency: 'EUR' }] })
+  await flushView()
+  assert.equal(request.mock.callCount(), 0)
+  assert.deepEqual(pages, [])
+  assert.equal(messages.at(-1)?.title, 'No movers')
+  assert.equal(messages.at(-1)?.detail, 'No US stocks with a statement price.')
+})
+
+test('pausing movers aborts in-flight work without wiping content and restart resumes loading', async t => {
+  const { view, list } = moversHarness(t)
+  const portfolio = { period: 'May 5, 2025', holdings: [stock] }
+  const signals = []
+  const pending = []
+  t.mock.method(globalThis, 'fetch', (_url, options) => new Promise((resolve, reject) => {
+    signals.push(options.signal)
+    pending.push(resolve)
+    options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })
+  }))
+  view.start(portfolio)
+  await flushView()
+  assert.equal(list.textContent, 'Checking daily prices…')
+  assert.equal(signals.length, 1)
+
+  view.pause()
+  assert.equal(signals[0].aborted, true)
+  assert.equal(list.textContent, 'Checking daily prices…', 'pause must not wipe phone content')
+  await flushView()
+
+  view.start(portfolio)
+  await flushView()
+  assert.equal(signals.length, 2, 'visible restart resumes the interrupted load')
+  pending[1](history('AMD', 120))
+  await flushView()
+  const rendered = [...list.children]
+  view.pause()
+  view.start(portfolio)
+  await flushView()
+  assert.deepEqual(list.children, rendered, 'resume with unchanged cached rows must not rebuild phone DOM')
 })

@@ -13,7 +13,7 @@ export function findMarket(transcript: string) {
   const words = ' ' + phrase + ' '
   const matches = stocks.filter(symbol => {
     const ticker = symbol.toLowerCase()
-    const names = [ticker, ticker.split('').join(' '), ...aliases[symbol]]
+    const names = [ticker, ticker.split('').join(' '), ...(aliases[symbol] ?? [])]
     return names.some(name => words.includes(' ' + name + ' '))
   })
   if (matches.length !== 1) return

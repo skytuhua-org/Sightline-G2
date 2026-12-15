@@ -24,8 +24,8 @@ function amount(row: Element, field: string) {
   return Number(raw)
 }
 
-export function parseFlex(text: string): Portfolio {
-  return portfolioFromXml(xml(text))
+export function parseFlex(text: string, parseXml: (text: string) => Document = xml): Portfolio {
+  return portfolioFromXml(parseXml(text))
 }
 
 function portfolioFromXml(doc: Document): Portfolio {
@@ -34,27 +34,28 @@ function portfolioFromXml(doc: Document): Portfolio {
   const statement = statements[0]
   const ids = new Set(Array.from(doc.querySelectorAll('[accountId]'), row => row.getAttribute('accountId')).filter(Boolean))
   if (ids.size > 1 || statement.querySelectorAll('AccountInformation').length !== 1 ||
-      statement.querySelectorAll('OpenPositions').length !== 1) throw Error(format)
+      statement.querySelectorAll('OpenPositions').length > 1) throw Error(format)
   const currency = statement.querySelector('AccountInformation')?.getAttribute('currency')
   const period = date(statement.getAttribute('toDate'))
   const summaries = statement.querySelectorAll('EquitySummaryByReportDateInBase')
   const positions = statement.querySelector('OpenPositions')
-  if (!currency || !/^[A-Z]{3}$/.test(currency) || !positions || summaries.length !== 1) throw Error(format)
+  if (!currency || !/^[A-Z]{3}$/.test(currency) || summaries.length !== 1) throw Error(format)
   const summary = summaries[0]
   const net = amount(summary, 'total')
   if (net === null || date(summary.getAttribute('reportDate')) !== period) throw Error(format)
-  const holdings = Array.from(positions.children, row => {
+  const holdings = Array.from(positions?.children ?? []).flatMap(row => {
     const symbol = row.getAttribute('symbol')?.trim()
     const unit = row.getAttribute('currency')
     const quantity = amount(row, 'position')
     if (row.tagName !== 'OpenPosition' || !symbol || !unit || quantity === null ||
         row.getAttribute('levelOfDetail') !== 'SUMMARY' || date(row.getAttribute('reportDate')) !== period) throw Error(format)
-    return {
+    if (quantity === 0) return []
+    return [{
       symbol, name: row.getAttribute('description') || symbol, quantity, currency: unit,
       exchange: row.getAttribute('listingExchange') || '', assetClass: row.getAttribute('assetCategory') || '',
       price: amount(row, 'markPrice'), average: amount(row, 'costBasisPrice'),
       value: amount(row, 'positionValue'), unrealized: amount(row, 'fifoPnlUnrealized'), realized: null
-    }
+    }]
   })
   return {
     period, currency, holdings, net,
@@ -84,23 +85,28 @@ async function request(method: 'SendRequest' | 'GetStatement', signal: AbortSign
     if (!result.ok) throw Error()
     return await result.text()
   } catch {
+    signal.throwIfAborted()
     throw Error('Cannot reach IBKR Flex from this webview. Check the network or import a downloaded Flex XML file.')
   }
 }
 
-export async function syncFlex(token: string, query: string, signal: AbortSignal) {
-  if (!/^[0-9]{1,16}$/.test(query) || !/^[0-9]{12,128}$/.test(token)) throw Error('Enter your Flex Query ID and reporting token.')
+export async function syncFlex(
+  token: string, query: string, signal: AbortSignal, parseXml: (text: string) => Document = xml
+) {
+  if (!/^[A-Za-z0-9]{1,16}$/.test(query) || !/^[A-Za-z0-9]{12,128}$/.test(token)) {
+    throw Error('Enter your Flex Query ID and reporting token.')
+  }
   // Check cross-origin access without transmitting a secret.
-  const probe = xml(await request('SendRequest', signal))
+  const probe = parseXml(await request('SendRequest', signal))
   if (!probe.querySelector('ErrorCode')) throw Error('Unable to verify Flex access. Token was not sent.')
   await wait(1200, signal)
-  const response = xml(await request('SendRequest', signal, token, query))
+  const response = parseXml(await request('SendRequest', signal, token, query))
   const ref = response.querySelector('ReferenceCode')?.textContent?.trim()
-  if (!ref || !/^\d+$/.test(ref)) throw failure(response.querySelector('ErrorCode')?.textContent || '')
+  if (!ref || !/^[A-Za-z0-9]{1,64}$/.test(ref)) throw failure(response.querySelector('ErrorCode')?.textContent || '')
   for (let attempt = 0; attempt < 6; attempt++) {
     await wait(2000 + 1000 * attempt, signal)
     const text = await request('GetStatement', signal, token, ref)
-    const doc = xml(text)
+    const doc = parseXml(text)
     const code = doc.querySelector('ErrorCode')?.textContent
     if (!code) return portfolioFromXml(doc)
     if (code !== '1019') throw failure(code)

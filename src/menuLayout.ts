@@ -27,7 +27,9 @@ export function listLayout({ panel, items }: MenuPage) {
     } else {
       text(panel.label.toUpperCase(), 18, 22, 254, 3)
       text(panel.title, 18, 64, 254, 4, 50)
-      panel.rows.forEach(([key, value], i) => {
+      // Three key/value rows exactly fill the narrow panel's eight-container budget.
+      // A fourth pair would pass both the 288px screen bottom and the SDK text limit.
+      panel.rows.slice(0, 3).forEach(([key, value], i) => {
         const y = 140 + i * 40
         text(key, 18, y, value ? 112 : 250, value ? 3 : 4)
         if (value) text(value, 132, y, 148)

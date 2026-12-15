@@ -23,6 +23,7 @@ async function check() {
       window.encodes = 0
       window.tiles = 0
       window.exits = []
+      window.rebuilds = 0
       const blob = HTMLCanvasElement.prototype.toBlob
       HTMLCanvasElement.prototype.toBlob = function (...args) {
         window.encodes++
@@ -35,6 +36,7 @@ async function check() {
           if (method === 'textContainerUpgrade' && data.containerID === 1) window.title = data.content
           if (method === 'updateImageRawData') window.tiles++
           if (method === 'createStartUpPageContainer' || method === 'rebuildPageContainer') {
+            if (method === 'rebuildPageContainer') window.rebuilds++
             window.items = data.listObject?.[0]?.itemContainer.itemName ?? []
             window.title = data.textObject[0].content
           }
@@ -42,8 +44,14 @@ async function check() {
         }
       }
     })
+    let stream
+    await page.routeWebSocket('wss://ws.finnhub.io/**', ws => { stream = ws })
     await page.route(/^https:/, route => {
       const url = new URL(route.request().url())
+      if (url.hostname === 'finnhub.io') {
+        assert.equal(url.searchParams.get('token'), 'test-only')
+        return route.fulfill({ json: { c: 120, pc: 120, t: Math.floor(Date.now() / 1000) } })
+      }
       if (url.hostname !== 'fintable.io' || url.pathname.includes('/BTC/')) {
         errors.push('Unexpected request ' + url.hostname + url.pathname)
         return route.abort()
@@ -73,11 +81,11 @@ async function check() {
     await page.waitForFunction(() => window.items?.length)
     assert.deepEqual(await items(), ['Overview', 'Quotes & charts', 'Exit…'])
     await back()
-    assert.match(await page.evaluate(() => window.title), /No IBKR portfolio/)
+    assert.match(await page.evaluate(() => window.title), /No portfolio/)
     await back()
     assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
     await choose('Cancel')
-    assert.match(await page.evaluate(() => window.title), /No IBKR portfolio/)
+    assert.match(await page.evaluate(() => window.title), /No portfolio/)
     await send('textEvent', 0)
     await choose('Quotes')
     await page.waitForFunction(() => window.title.includes('AAPL'))
@@ -108,11 +116,24 @@ async function check() {
     await send('textEvent', 0)
     await choose('Show chart')
     await page.waitForFunction(() => window.tiles === 4)
+    const candleEncodes = await page.evaluate(() => window.encodes)
+    assert.equal(candleEncodes, 4)
     await send('textEvent', 0)
     assert.deepEqual(await items(), ['Interval', 'Zoom', 'Indicator', 'Show line'])
+    await choose('Show line')
+    await page.waitForFunction(count => window.tiles > count, 4)
+    const lineTiles = await page.evaluate(() => window.tiles)
+    const lineEncodes = await page.evaluate(() => window.encodes)
+    assert.equal(lineEncodes, candleEncodes + 4)
+    await send('textEvent', 0)
+    await choose('Show candles')
+    await page.waitForFunction(count => window.tiles > count, lineTiles)
+    assert.equal(await page.evaluate(() => window.encodes), lineEncodes,
+      'returning to byte-identical candles must not re-encode chart PNG tiles')
+    await send('textEvent', 0)
     await choose('Zoom')
     await choose('12 bars')
-    await page.waitForFunction(() => window.tiles > 4)
+    await page.waitForFunction(count => window.tiles > count, lineTiles + 4)
     await back()
     assert.match(await page.evaluate(() => window.title), /SPY/)
     await back()
@@ -130,7 +151,7 @@ async function check() {
 
     await page.evaluate(() => {
       const holdings = ['MSFT', 'AMD'].map(symbol => ({
-        symbol, exchange: 'NASDAQ', assetClass: 'STK', currency: 'USD', price: 120, quantity: 5,
+        symbol, name: symbol, exchange: 'NASDAQ', assetClass: 'STK', currency: 'USD', price: 120, quantity: 5,
         value: 600, average: 100, unrealized: 100, realized: null
       }))
       localStorage.setItem('sightline.portfolio.v1', JSON.stringify({
@@ -143,6 +164,36 @@ async function check() {
     await page.waitForFunction(() => window.items?.length)
     const home = ['Holdings', 'Movers', 'Favorites', 'Overview', 'Quotes & charts', 'Exit…']
     assert.deepEqual(await items(), home)
+
+    // A quote-driven portfolio update refreshes an open Holdings menu in place.
+    // Identical visible content causes no rebuild; changed content does not add a Back step.
+    await page.click('#prices summary')
+    const pricesCopy = (await page.locator('#prices').innerText()).replace(/\s+/g, ' ')
+    assert.match(pricesCopy, /stays in memory only/i)
+    assert.match(pricesCopy, /stock symbols and the key go to Finnhub/i)
+    assert.match(pricesCopy, /Never enter your IBKR token here/i)
+    assert.match(pricesCopy, /Quotes older than two minutes are excluded/i)
+    assert.match(pricesCopy, /cash and realized P&L stay as imported/i)
+    await page.fill('#priceKey', 'test-only')
+    await page.click('#connectPrices')
+    await page.waitForFunction(() => document.querySelector('#priceStatus').textContent.includes('2/2 recent'))
+    await choose('Holdings')
+    await page.waitForFunction(() => window.items?.[0]?.includes('Est.'))
+    assert.match((await items())[0], /^MSFT\s+Est\. \$600/)
+    const rebuildsBefore = await page.evaluate(() => window.rebuilds)
+    assert.ok(stream, 'Finnhub WebSocket was not opened')
+    stream.send(JSON.stringify({ type: 'trade', data: [{ s: 'MSFT', p: 120, t: Date.now() }] }))
+    await page.waitForTimeout(2500)
+    assert.equal(await page.evaluate(() => window.rebuilds), rebuildsBefore)
+    stream.send(JSON.stringify({ type: 'trade', data: [{ s: 'MSFT', p: 150, t: Date.now() }] }))
+    await page.waitForFunction(count => window.rebuilds > count && window.items?.[0]?.includes('$750'), rebuildsBefore)
+    assert.match((await items())[0], /^MSFT\s+Est\. \$750/)
+    await back()
+    assert.deepEqual(await items(), home)
+    await page.reload()
+    await page.waitForFunction(() => window.items?.length)
+    assert.deepEqual(await items(), home)
+
     await back()
     assert.match(await page.evaluate(() => window.title), /^PORTFOLIO/)
     await send('textEvent', 0)

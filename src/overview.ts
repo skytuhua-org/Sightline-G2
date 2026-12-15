@@ -47,9 +47,11 @@ export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElemen
   let timer: number
   let index = 0
   let rows: Row[] = []
+  let rendered = false
   let nextRefresh = 0
 
   function draw() {
+    rendered = true
     list.replaceChildren(...rows.map(({ symbol, quote }, i) => {
       const button = document.createElement('button')
       const name = document.createElement('strong')
@@ -77,9 +79,20 @@ export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElemen
     ]))
   }
 
-  function stop() {
-    request?.abort()
+  function cancel() {
+    const active = request
+    request = undefined
+    active?.abort()
     clearTimeout(timer)
+  }
+
+  function pause() {
+    cancel()
+  }
+
+  function stop() {
+    cancel()
+    rendered = false
     list.replaceChildren()
   }
 
@@ -105,14 +118,15 @@ export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElemen
 
   return {
     stop,
+    pause,
     start(holdings: Holding[]) {
-      stop()
+      cancel()
       const symbols = overviewSymbols(holdings)
       index = Math.min(index, symbols.length - 1)
       const remaining = nextRefresh - Date.now()
       if (remaining > 0 && rows.length === symbols.length &&
           rows.every((row, i) => row.quote && row.symbol === symbols[i])) {
-        draw()
+        if (!rendered) draw()
         timer = window.setTimeout(() => load(symbols), remaining)
         return
       }

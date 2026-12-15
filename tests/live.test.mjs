@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { estimate, readPrice, fresh } from '../src/live.ts'
+import { estimate, readPrice, fresh, enabled, setKey, watch } from '../src/live.ts'
 const now = 1800000000000
 const row = { symbol: 'AAPL', exchange: 'NASDAQ', currency: 'USD', quantity: 4.5,
   price: 230, average: 210, value: 1035, unrealized: 90 }
@@ -43,3 +43,406 @@ test('partial, foreign and stale quotes cannot produce portfolio estimates', () 
   for (const c of [0, -1, '240', Infinity]) assert.equal(readPrice({ c, t: now / 1000 }, now), undefined)
   assert.equal(readPrice({ c: 1, t: now / 1000 + 10 }, now), undefined)
 })
+
+test('cash-only zero-holding USD portfolios can have complete estimated net', () => {
+  const empty = { ...report, holdings: [], cash: 1500, net: 1500 }
+  const view = estimate(empty, new Map(), now)
+  assert.equal(view.coverage.count, 0)
+  assert.equal(view.coverage.complete, true)
+  assert.equal(view.net, 1500)
+  assert.equal(view.daily, 0)
+  assert.equal(view.unrealized, 0)
+
+  const foreign = estimate({ ...empty, currency: 'EUR' }, new Map(), now)
+  assert.equal(foreign.coverage.complete, false)
+  assert.equal(foreign.net, null)
+})
+
+test('Finnhub unauthorized response clears the key and prevents watch restart spam', async t => {
+  const browser = fakeBrowser(t)
+  setKey('bad-key')
+  t.after(() => setKey(''))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 401 }))
+  const statuses = []
+  watch(['AAPL'], (prices, status) => statuses.push(status))
+  assert.equal(browser.runTimeout(), true)
+  await flush()
+  const first = fetch.mock.callCount()
+  assert.equal(first, 1)
+
+  watch(['AAPL'], () => {})
+  const respawned = browser.runTimeout()
+  if (respawned) await flush()
+  assert.equal(fetch.mock.callCount(), first)
+  assert.equal(enabled(), false)
+  assert.equal(respawned, false)
+  assert.match(statuses.at(-1), /Check your Finnhub API key/)
+})
+
+test('Finnhub rate limits keep the key and preserve retry backoff', async t => {
+  const browser = fakeBrowser(t)
+  setKey('rate-key')
+  t.after(() => setKey(''))
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, {
+    status: 429, headers: { 'Retry-After': '61' }
+  }))
+  watch(['AAPL'], () => {})
+  assert.equal(browser.runTimeout(), true)
+  await flush()
+  assert.equal(enabled(), true)
+  assert.ok(browser.timeoutDelays().some(delay => delay >= 60000),
+    'expected a retry delayed by at least 60 seconds, got ' + browser.timeoutDelays().join(','))
+})
+
+test('REST polling stops once every symbol is seeded and the stream is open', async t => {
+  const browser = fakeBrowser(t)
+  setKey('stream-key')
+  t.after(() => setKey(''))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => quoteResponse())
+  watch(['AAPL', 'MSFT'], () => {})
+  const socket = browser.sockets[0]
+  assert.ok(socket, 'a websocket is created')
+  socket.readyState = 1
+  socket.onopen()
+  assert.equal(browser.runTimeout(), true)
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 1, 'first symbol seeded')
+  assert.equal(browser.runTimeout(), true)
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 2, 'second symbol seeded')
+  assert.equal(browser.runTimeout(), false, 'no further REST poll is scheduled while streaming seeded data')
+  assert.equal(browser.pendingTimeouts(), 0)
+})
+
+test('REST polling continues while streaming if a quote has no previous close', async t => {
+  const browser = fakeBrowser(t)
+  setKey('unseeded-key')
+  t.after(() => setKey(''))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(
+    JSON.stringify({ c: 100, t: Math.floor(Date.now() / 1000) }), { status: 200 }
+  ))
+  watch(['AAPL'], () => {})
+  const socket = browser.sockets[0]
+  socket.readyState = 1
+  socket.onopen()
+  assert.equal(browser.runTimeout(), true)
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(browser.runTimeout(), true, 'a symbol without previous close still needs REST seeding')
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('losing the stream resumes REST fallback polling even after seeding completed', async t => {
+  const browser = fakeBrowser(t)
+  setKey('fallback-key')
+  t.after(() => setKey(''))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => quoteResponse())
+  watch(['AAPL', 'MSFT'], () => {})
+  const socket = browser.sockets[0]
+  socket.readyState = 1
+  socket.onopen()
+  browser.runTimeout()
+  await flushes()
+  browser.runTimeout()
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 2)
+  assert.equal(browser.runTimeout(), false, 'polling is suspended while streaming')
+  socket.readyState = 3
+  socket.onclose()
+  assert.equal(browser.runTimeout(), true, 'a fallback poll is scheduled when the stream drops')
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 3, 'REST polling resumes as a fallback')
+})
+
+test('a changed symbol list is re-seeded before REST polling can stop', async t => {
+  const browser = fakeBrowser(t)
+  setKey('changed-list-key')
+  t.after(() => setKey(''))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => quoteResponse())
+  watch(['AAPL'], () => {})
+  const first = browser.sockets[0]
+  first.readyState = 1
+  first.onopen()
+  browser.runTimeout()
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(browser.runTimeout(), false, 'the first one-symbol watch is seeded')
+
+  watch(['AAPL', 'MSFT'], () => {})
+  const second = browser.sockets[1]
+  assert.ok(second, 'the replacement watch opens a replacement stream')
+  second.readyState = 1
+  second.onopen()
+  assert.equal(browser.runTimeout(), true, 'the changed list seeds again')
+  await flushes()
+  assert.equal(browser.runTimeout(), true, 'the added symbol is seeded')
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 3)
+  assert.equal(browser.runTimeout(), false, 'polling stops only after the replacement list is seeded')
+})
+
+test('a REST previous close merges into a newer streamed trade price', async t => {
+  const browser = fakeBrowser(t)
+  setKey('merge-key')
+  t.after(() => setKey(''))
+  t.mock.method(globalThis, 'fetch', async () => quoteResponse())
+  let latest = new Map()
+  watch(['AAPL'], prices => { latest = prices })
+  const socket = browser.sockets[0]
+  socket.readyState = 1
+  socket.onopen()
+  const tradeTime = Math.floor(Date.now() / 1000) * 1000 + 1
+  socket.onmessage({ data: JSON.stringify({ type: 'trade', data: [{ s: 'AAPL', p: 101, t: tradeTime }] }) })
+  assert.equal(browser.runTimeout(), true)
+  await flushes()
+  assert.equal(browser.runInterval(), true)
+  assert.equal(latest.get('AAPL').last, 101, 'the newer streamed trade price is preserved')
+  assert.equal(latest.get('AAPL').previous, 99, 'the REST previous close is merged in')
+})
+
+test('a replacement Finnhub key does not inherit the previous key rate-limit backoff', async t => {
+  const browser = fakeBrowser(t)
+  setKey('limited-key')
+  t.after(() => setKey(''))
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, {
+    status: 429, headers: { 'Retry-After': '61' }
+  }))
+  watch(['AAPL'], () => {})
+  assert.equal(browser.runTimeout(), true)
+  await flushes()
+  assert.ok(browser.timeoutDelays().some(delay => delay >= 60000), 'the original key is backed off')
+
+  setKey('replacement-key')
+  watch(['MSFT'], () => {})
+  assert.deepEqual(browser.timeoutDelays(), [0], 'the replacement key starts without the old key backoff')
+})
+
+test('invalid REST quotes never count as seeded while the stream is open', async t => {
+  const browser = fakeBrowser(t)
+  setKey('invalid-quote-key')
+  t.after(() => setKey(''))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(
+    JSON.stringify({ c: 0, pc: 99, t: Math.floor(Date.now() / 1000) }), { status: 200 }
+  ))
+  watch(['AAPL'], () => {})
+  const socket = browser.sockets[0]
+  socket.readyState = 1
+  socket.onopen()
+  assert.equal(browser.runTimeout(), true)
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(browser.pendingTimeouts(), 1, 'an invalid quote must not stop REST seeding')
+  assert.equal(browser.timeoutDelays().includes(60000), true, 'unseeded streaming polls use the 60 second cycle')
+  assert.equal(browser.runTimeout(), true)
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('polling stops again after the stream reconnects with all symbols seeded', async t => {
+  const browser = fakeBrowser(t)
+  setKey('reconnect-key')
+  t.after(() => setKey(''))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => quoteResponse())
+  watch(['AAPL', 'MSFT'], () => {})
+  const first = browser.sockets[0]
+  first.readyState = 1
+  first.onopen()
+  browser.runTimeout()
+  await flushes()
+  browser.runTimeout()
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 2)
+  assert.equal(browser.runTimeout(), false, 'polling stops after initial seeding')
+
+  first.readyState = 3
+  first.onclose()
+  assert.equal(browser.runTimeout(), true, 'fallback poll runs after disconnect')
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 3)
+  assert.equal(browser.runTimeout(), true, 'reconnect timer runs')
+  const second = browser.sockets[1]
+  assert.ok(second, 'a replacement websocket is created')
+  second.readyState = 1
+  second.onopen()
+  assert.equal(browser.runTimeout(), true, 'the already-scheduled fallback timer is consumed')
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 3, 'the seeded open stream does not poll again')
+  assert.equal(browser.runTimeout(), false, 'no further polling is scheduled after reconnect')
+})
+
+test('a closed stream while hidden schedules no reconnect or poll work until visible', async t => {
+  const browser = fakeBrowser(t)
+  const doc = fakeDocument(t)
+  setKey('hidden-key')
+  t.after(() => setKey(''))
+  t.mock.method(globalThis, 'fetch', async () => quoteResponse())
+  watch(['AAPL'], () => {})
+  assert.equal(browser.intervalCount(), 1, 'paint tick runs while visible')
+  assert.equal(browser.pendingTimeouts(), 1, 'initial poll scheduled')
+  doc.hidden = true
+  doc.visibilitychange()
+  assert.equal(browser.pendingTimeouts(), 0, 'poll timers are cleared while hidden')
+  assert.equal(browser.intervalCount(), 0, 'paint tick stops while hidden')
+  const socket = browser.sockets[0]
+  assert.equal(socket.readyState, 3, 'hiding closes the Finnhub websocket')
+  socket.onclose()
+  assert.equal(browser.pendingTimeouts(), 0, 'no reconnect or fallback poll is scheduled while hidden')
+  assert.equal(browser.sockets.length, 1, 'no new websocket is opened while hidden')
+  doc.hidden = false
+  doc.visibilitychange()
+  assert.equal(browser.intervalCount(), 1, 'paint tick resumes when visible')
+  assert.ok(browser.pendingTimeouts() > 0, 'polling resumes when visible')
+  assert.equal(browser.sockets.length, 2, 'the stream reconnects when visible')
+})
+
+test('an in-flight poll interrupted by hiding never reschedules or seeds while hidden', async t => {
+  const browser = fakeBrowser(t)
+  const doc = fakeDocument(t)
+  setKey('inflight-key')
+  t.after(() => setKey(''))
+  let releaseFetch
+  const fetch = t.mock.method(globalThis, 'fetch', () => new Promise(resolve => {
+    releaseFetch = () => resolve(quoteResponse())
+  }))
+  watch(['AAPL'], () => {})
+  assert.equal(browser.runTimeout(), true, 'the initial poll starts')
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 1)
+  doc.hidden = true
+  doc.visibilitychange()
+  releaseFetch()
+  await flushes()
+  assert.equal(browser.pendingTimeouts(), 0, 'the interrupted poll does not reschedule while hidden')
+  assert.equal(browser.runTimeout(), false)
+  doc.hidden = false
+  doc.visibilitychange()
+  assert.equal(browser.runTimeout(), true, 'a fresh poll is scheduled on resume')
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('a watch started while hidden defers all stream, poll and paint work until visible', async t => {
+  const browser = fakeBrowser(t)
+  const doc = fakeDocument(t)
+  doc.hidden = true
+  setKey('deferred-key')
+  t.after(() => setKey(''))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => quoteResponse())
+  watch(['AAPL'], () => {})
+  assert.equal(browser.sockets.length, 0, 'no websocket while hidden')
+  assert.equal(browser.pendingTimeouts(), 0, 'no poll timer while hidden')
+  assert.equal(browser.intervalCount(), 0, 'no paint tick while hidden')
+  doc.hidden = false
+  doc.visibilitychange()
+  assert.equal(browser.sockets.length, 1, 'stream starts when visible')
+  assert.equal(browser.intervalCount(), 1, 'paint tick starts when visible')
+  assert.equal(browser.runTimeout(), true, 'poll starts when visible')
+  await flushes()
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+function quoteResponse() {
+  return new Response(JSON.stringify({ c: 100, pc: 99, t: Math.floor(Date.now() / 1000) }), { status: 200 })
+}
+
+async function flushes() {
+  for (let i = 0; i < 10; i++) await flush()
+}
+
+function fakeDocument(t) {
+  const listeners = []
+  const doc = {
+    hidden: false,
+    addEventListener(type, fn) { if (type === 'visibilitychange') listeners.push(fn) },
+    removeEventListener(type, fn) {
+      if (type !== 'visibilitychange') return
+      const index = listeners.indexOf(fn)
+      if (index >= 0) listeners.splice(index, 1)
+    },
+    visibilitychange() { for (const fn of [...listeners]) fn() }
+  }
+  const original = globalThis.document
+  globalThis.document = doc
+  t.after(() => {
+    if (original === undefined) delete globalThis.document
+    else globalThis.document = original
+  })
+  return doc
+}
+
+function flush() {
+  return new Promise(resolve => setImmediate(resolve))
+}
+
+function fakeBrowser(t) {
+  let nextId = 0
+  const timeouts = new Map()
+  const intervals = new Map()
+  const original = {
+    window: globalThis.window,
+    webSocket: globalThis.WebSocket,
+    clearTimeout: globalThis.clearTimeout,
+    clearInterval: globalThis.clearInterval
+  }
+  const setTimeoutFake = (callback, ms = 0) => {
+    const id = ++nextId
+    timeouts.set(id, { callback, ms })
+    return id
+  }
+  const setIntervalFake = (callback, ms = 0) => {
+    const id = ++nextId
+    intervals.set(id, { callback, ms })
+    return id
+  }
+  const clearTimeoutFake = id => {
+    if (!timeouts.delete(id)) original.clearTimeout(id)
+  }
+  const clearIntervalFake = id => {
+    if (!intervals.delete(id)) original.clearInterval(id)
+  }
+  const sockets = []
+  class Socket {
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      sockets.push(this)
+    }
+    send() {}
+    close() { this.readyState = 3 }
+  }
+  globalThis.window = {
+    setTimeout: setTimeoutFake, setInterval: setIntervalFake,
+    clearTimeout: clearTimeoutFake, clearInterval: clearIntervalFake
+  }
+  globalThis.WebSocket = Socket
+  globalThis.clearTimeout = clearTimeoutFake
+  globalThis.clearInterval = clearIntervalFake
+  t.after(() => {
+    if (original.window === undefined) delete globalThis.window
+    else globalThis.window = original.window
+    if (original.webSocket === undefined) delete globalThis.WebSocket
+    else globalThis.WebSocket = original.webSocket
+    globalThis.clearTimeout = original.clearTimeout
+    globalThis.clearInterval = original.clearInterval
+  })
+  return {
+    sockets,
+    timeoutDelays: () => [...timeouts.values()].map(timer => timer.ms),
+    pendingTimeouts: () => timeouts.size,
+    intervalCount: () => intervals.size,
+    runInterval() {
+      const next = intervals.entries().next().value
+      if (!next) return false
+      next[1].callback()
+      return true
+    },
+    runTimeout() {
+      const next = timeouts.entries().next().value
+      if (!next) return false
+      timeouts.delete(next[0])
+      next[1].callback()
+      return true
+    }
+  }
+}

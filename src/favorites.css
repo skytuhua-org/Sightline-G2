@@ -8,13 +8,13 @@
 .favorites ol { list-style: none; margin: 0; padding: 0 }
 .favorites li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 38px 38px auto;
+  grid-template-columns: minmax(0, 1fr) 44px 44px auto;
   align-items: center;
   border-top: 1px solid var(--divider);
   padding-block: 6px;
 }
 .favorites li:first-child { border-top: 0 }
-.favorites li button { min-height: 36px; padding-inline: 6px }
+.favorites li button { min-height: 44px; padding-inline: 6px }
 .favorites li button:first-child {
   flex-direction: column;
   align-items: flex-start;

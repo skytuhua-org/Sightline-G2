@@ -7,11 +7,6 @@ const limit = 10
 const months = ['january', 'february', 'march', 'april', 'may', 'june',
   'july', 'august', 'september', 'october', 'november', 'december']
 
-function checkAbort(signal: AbortSignal) {
-  if (!signal.aborted) return
-  throw signal.reason ?? new DOMException('Aborted', 'AbortError')
-}
-
 interface Mover {
   holding: Holding
   price: number
@@ -50,7 +45,7 @@ function periodEnd(period: string) {
 }
 
 export async function loadMovers(portfolio: Portfolio, signal: AbortSignal, previous?: Movers): Promise<Movers> {
-  checkAbort(signal)
+  signal.throwIfAborted()
   const since = periodEnd(portfolio.period ?? '')
   const rows: Mover[] = previous?.rows.slice() ?? []
   if (!since) return { since, rows, note: 'Import a statement with a valid end date.' }
@@ -70,7 +65,7 @@ export async function loadMovers(portfolio: Portfolio, signal: AbortSignal, prev
   let failed = 0
   async function worker() {
     while (queue.length) {
-      checkAbort(signal)
+      signal.throwIfAborted()
       const [symbol, { holding, price }] = queue.shift()!
       try {
         const { bars } = await stockHistory(symbol, 1440, signal)
@@ -81,14 +76,14 @@ export async function loadMovers(portfolio: Portfolio, signal: AbortSignal, prev
         if (Number.isFinite(percent)) rows.push({ holding, price, close, date, percent })
       } catch {
         // Keep other symbols when the feed lacks history for a listing.
-        checkAbort(signal)
+        signal.throwIfAborted()
         failed++
       }
     }
   }
   await Promise.all([worker(), worker()])
-  checkAbort(signal)
-  if (failed === batch && !rows.length) throw Error('Could not reach daily prices. Check your connection and retry.')
+  signal.throwIfAborted()
+  if (batch && failed === batch) throw Error('Could not reach daily prices. Check your connection and retry.')
   rows.sort((a, b) => Math.abs(b.percent) - Math.abs(a.percent) || a.holding.symbol.localeCompare(b.holding.symbol))
   const checked = Math.min(eligible.size, offset + limit)
   const more = checked < eligible.size
@@ -130,25 +125,31 @@ export function renderMovers(container: HTMLElement, movers: Movers, onSelect: (
 
 export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) => void,
                            open: (holding: Holding) => void,
-                           showRows: (title: string, choices: Choice[]) => void) {
+                           showRows: (title: string, choices: Choice[]) => void,
+                           showMessage: (title: string, detail: string) => void) {
   let portfolio: Portfolio | undefined
   let data: Movers | undefined
   let index = 0
   let request: AbortController | undefined
+  let failedBatch = false
+  let rendered = false
 
   function select(i: number) {
-    if (!data || request) return
+    if (!data) return
     index = i
-    if (i === data.rows.length && data.more) void load()
-    else if (data.rows[i]) open(data.rows[i].holding)
+    if (i === data.rows.length && data.more) {
+      if (!request) void load()
+    } else if (data.rows[i]) open(data.rows[i].holding)
   }
 
   function draw() {
     if (!data) return
+    rendered = true
     renderMovers(list, data, select)
+    const moreLabel = failedBatch ? 'Retry daily prices' : 'Check more holdings'
     if (data.more) {
       const more = document.createElement('button')
-      more.textContent = 'Check more holdings'
+      more.textContent = moreLabel
       more.onclick = () => select(data!.rows.length)
       list.append(more)
     }
@@ -157,9 +158,15 @@ export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) =
       row.holding.symbol + '    ' + change.format(row.percent) + '%    ' + '$' + row.close.toFixed(row.close >= 10 ? 2 : 5) + (dates.size > 1 ? '    ' + row.date : ''),
       () => select(i)
     ])
-    if (data.more) choices.push(['Check more holdings', () => select(data!.rows.length)])
-    if (choices.length) showRows((dates.size === 1 ? data.since + ' to ' + data.rows[0].date : 'Since ' + data.since) + (data.note ? ' · Partial' : ''), choices)
-    else show(message('Movers', data.note))
+    if (data.more) choices.push([moreLabel, () => select(data!.rows.length)])
+    if (choices.length) {
+      const title = failedBatch ? 'Prices unavailable'
+        : (dates.size === 1 ? data.since + ' to ' + data.rows[0].date : 'Since ' + data.since) + (data.note ? ' · Partial' : '')
+      showRows(title, choices)
+    }
+    // Completion output must use the screen-aware native-menu channel. Unlike the
+    // frame callback, that channel is ignored after Back has left Movers.
+    else showMessage('No movers', data.note || 'No newer closes available.')
   }
 
   async function load() {
@@ -173,16 +180,21 @@ export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) =
       const result = await loadMovers(portfolio, controller.signal, data)
       if (request !== controller) return
       data = result
+      failedBatch = false
       index = 0
       draw()
     } catch {
       if (request !== controller) return
-      const retry = document.createElement('button')
-      retry.textContent = 'Retry daily prices'
-      retry.onclick = load
-      list.replaceChildren(retry)
-      show(message('Prices unavailable', 'Tap to retry'))
-      data = undefined
+      failedBatch = !!data
+      if (data) {
+        draw()
+      } else {
+        const retry = document.createElement('button')
+        retry.textContent = 'Retry daily prices'
+        retry.onclick = load
+        list.replaceChildren(retry)
+        showRows('Prices unavailable', [['Retry daily prices', load]])
+      }
     } finally {
       window.clearTimeout(timeout)
       if (request === controller) request = undefined
@@ -191,18 +203,33 @@ export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) =
 
   return {
     start(statement: Portfolio) {
-      portfolio = statement
-      if (data) draw()
-      else void load()
+      if (portfolio !== statement) {
+        request?.abort()
+        request = undefined
+        portfolio = statement
+        data = undefined
+        index = 0
+        failedBatch = false
+        rendered = false
+      }
+      if (data) {
+        if (!rendered) draw()
+      } else void load()
+    },
+    pause() {
+      request?.abort()
+      request = undefined
     },
     stop(keep: boolean) {
       request?.abort()
       request = undefined
+      rendered = false
       list.replaceChildren()
       if (!keep) {
         portfolio = undefined
         data = undefined
         index = 0
+        failedBatch = false
       }
     },
     nextQuote(direction: 1 | -1) {
@@ -210,9 +237,8 @@ export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) =
       select((index + direction + data.rows.length) % data.rows.length)
     },
     gesture(action: 'tap' | 1 | -1) {
-      if (request) return
       if (!data) {
-        if (action === 'tap') void load()
+        if (!request && action === 'tap') void load()
         return
       }
       if (action === 'tap') return select(index)

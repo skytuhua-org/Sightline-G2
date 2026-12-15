@@ -93,6 +93,19 @@ test('native menus, wide lists and grids fit G2 geometry, stacking and event lim
   }
 })
 
+test('narrow panel rows are clamped to G2 height and native text container capacity', () => {
+  const rows = Array.from({ length: 6 }, (_, i) => ['Row ' + (i + 1), 'Value ' + (i + 1)])
+  const page = listLayout({ panel: { ...panel, wide: false, rows }, items: ['Stock'] })
+  assert.ok(page.textObject.length <= 8)
+  for (const part of page.textObject) {
+    assert.ok(part.yPosition + part.height <= 288, part.containerName + ' overflows vertically')
+  }
+  const visibleRows = new Set(page.textObject.filter(part => part.yPosition >= 140).map(part => part.yPosition))
+  assert.deepEqual([...visibleRows], [140, 180, 220])
+  assert.ok(page.textObject.some(part => part.content === 'Row 3'))
+  assert.ok(!page.textObject.some(part => part.content === 'Row 4'))
+})
+
 test('a holding without a chart stays on the same page without rebuilding', () => {
   const pages = []
   const menu = glassMenu(page => pages.push(page))
@@ -111,4 +124,16 @@ test('twenty choices fit on one page and reopening the last page handles a remov
   menu.open(panel, choices.slice(0, 19), () => {}, 19)
   assert.equal(menu.offset, 0)
   assert.equal(page.items[0], 'Stock 0')
+})
+
+test('reopening a much smaller menu clamps any out-of-range page offset', () => {
+  let page
+  const menu = glassMenu(value => page = value)
+  const choices = Array.from({ length: 45 }, (_, i) => ['Stock ' + i, () => {}])
+  menu.open(panel, choices, () => {}, 38)
+  assert.equal(page.items[0], 'Stock 38')
+  menu.open(panel, [['Retry daily prices', () => {}]], () => {}, 38)
+  assert.equal(menu.offset, 0)
+  assert.deepEqual(page.items, ['Retry daily prices'])
+  assert.equal(menu.active, true)
 })

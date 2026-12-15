@@ -73,7 +73,7 @@ export function glassMenu(show: (page: MenuPage) => void) {
   function open(heading: Panel, options: Choice[], back: () => void, offset = 0) {
     // Double tap goes back. Reserve list rows only for paging.
     // A favorite may have been removed while viewing the last page.
-    if (offset >= options.length) offset = Math.max(0, offset - 19)
+    if (offset >= options.length) offset = options.length ? Math.floor((options.length - 1) / 19) * 19 : 0
     pageOffset = offset
     const more = options.length - offset > 20
     const end = more ? offset + 19 : options.length

@@ -46,9 +46,13 @@ export function message(title: string, detail: string) {
   return ctx.canvas
 }
 
-export function quote(data: Candle[], currency = 'USD') {
+export function quote(data: Candle[], currency = 'USD', minutes = 0) {
   const last = data[data.length - 1]
-  const change = Number((100 * (last.close / last.open - 1)).toFixed(2))
+  const priorBar = data[data.length - 2]
+  const prior = priorBar?.close
+  const contiguous = !!priorBar && minutes < 1440 && Math.abs(last.time - priorBar.time - minutes * 60) <= 1
+  const reference = prior && Number.isFinite(prior) && prior > 0 && (minutes >= 1440 || contiguous) ? prior : last.open
+  const change = Number((100 * (last.close / reference - 1)).toFixed(2))
   const precision = last.close >= 10 ? 2 : last.close >= 1 ? 4 : 5
   const price = last.close.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision })
   return {
@@ -59,11 +63,11 @@ export function quote(data: Candle[], currency = 'USD') {
 }
 
 export function chartFrame(
-  data: Candle[], market: string, period: string, style: string, count: number, currency = 'USD',
+  data: Candle[], market: string, period: string, minutes: number, style: string, count: number, currency = 'USD',
   indicator: Indicator = 'none', basis?: number
 ) {
   const ctx = blank()
-  const { price, percent } = quote(data, currency)
+  const { price, percent } = quote(data, currency, minutes)
   ctx.font = 'bold 25px sans-serif'
   ctx.fillText(market + '  ' + period, 7, 18, 184)
   ctx.font = 'bold 31px sans-serif'
@@ -74,7 +78,7 @@ export function chartFrame(
 
   // A real attached container lets Lightweight Charts measure fonts and pixel ratio.
   const container = document.createElement('div')
-  container.style.cssText = 'position:fixed;left:-2000px;top:0;width:576px;height:252px'
+  container.className = 'offscreen-chart'
   document.body.append(container)
   try {
     const chart = plot(container, data, period, style, true, count, indicator, basis)
@@ -177,12 +181,24 @@ function addIndicator(
   if (chart.panes().length > 1) chart.panes()[0].setStretchFactor(3)
 }
 
+// A 576×288 snapshot never needs more than these bounds. The pixel cap also
+// covers extreme aspect ratios before canvas or glasses bitmap memory is allocated.
+const maximumSnapshotDimension = 4096
+const maximumSnapshotPixels = 8_000_000
+
+function validateSnapshotDimensions(width: number, height: number) {
+  if (!width || !height) throw Error('Empty image')
+  if (width > maximumSnapshotDimension || height > maximumSnapshotDimension || width * height > maximumSnapshotPixels) {
+    throw Error('Snapshot image dimensions are too large.')
+  }
+}
+
 // Normalize a dark or light chart to black background with 16 levels of green on G2.
 export function snapshotFrame(source: HTMLImageElement, note: string) {
-  const ctx = blank()
   const width = source.naturalWidth
   const height = source.naturalHeight
-  if (!width || !height) throw Error('Empty image')
+  validateSnapshotDimensions(width, height)
+  const ctx = blank()
   const areaHeight = note ? 256 : 288
   const scale = Math.min(576 / width, areaHeight / height)
   const w = Math.max(1, Math.min(576, Math.round(width * scale)))
@@ -223,8 +239,16 @@ export function preview(target: HTMLCanvasElement, source: HTMLCanvasElement) {
 
 export async function decode(source: Blob | string) {
   const img = new Image()
+  const loaded = new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve()
+    img.onerror = () => reject(Error('Image decoding failed'))
+  })
   img.src = typeof source === 'string' ? source : URL.createObjectURL(source)
   try {
+    // Dimensions are available at load time. Check them before decode() asks the
+    // browser for a full-resolution bitmap, then decode only bounded images.
+    await loaded
+    validateSnapshotDimensions(img.naturalWidth, img.naturalHeight)
     await img.decode()
     return img
   } finally {

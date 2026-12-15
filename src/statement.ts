@@ -10,6 +10,7 @@ export interface Holding {
   name: string
   currency: string
   exchange?: string
+  usListing?: boolean
   quantity: number
   price: Amount
   value: Amount
@@ -18,8 +19,15 @@ export interface Holding {
   realized: Amount
   realizedCurrency?: string
 }
+export interface PortfolioSource {
+  broker: string
+  label: string
+  kind: 'positions' | 'transactions'
+  estimated?: boolean
+}
 export interface Portfolio {
   coverage?: { count: number, oldest: number, complete: boolean }
+  source?: PortfolioSource
   currency: string
   period: string
   holdings: Holding[]
@@ -43,7 +51,8 @@ export function chartSymbol(symbol: string) {
 export function hasUSChart(row: Holding) {
   if (row.assetClass !== undefined && row.assetClass !== 'STK') return false
   if (row.currency !== 'USD' || !/^[A-Z][A-Z0-9.-]{0,11}$/.test(chartSymbol(row.symbol))) return false
-  return !!row.exchange && usListings.has(row.exchange)
+  if (row.exchange) return usListings.has(row.exchange)
+  return row.usListing === true
 }
 
 function amount(raw: string) {
@@ -62,6 +71,7 @@ export function parseStatement(text: string): Portfolio {
   const summaries = new Set<string>()
   const lots = new Set<string>()
   const result: Portfolio = {
+    source: { broker: 'ibkr', label: 'IBKR Activity Statement', kind: 'positions', estimated: false },
     period: '', currency: '', holdings: [],
     net: null, daily: null, unrealized: null, realized: null, cash: null,
     buyingPower: null, available: null, excess: null, margin: null
@@ -76,7 +86,9 @@ export function parseStatement(text: string): Portfolio {
     if (section === 'Financial Instrument Information' && label === 'Stocks') {
       for (const name of (field('Symbol') ?? '').split(',')) {
         const symbol = chartSymbol(name.trim())
-        listings.set(symbol, listings.has(symbol) ? '' : field('Listing Exch'))
+        const exchange = field('Listing Exch')
+        if (!listings.has(symbol)) listings.set(symbol, exchange)
+        else if (listings.get(symbol) !== exchange) listings.set(symbol, '')
       }
     }
     if (section === 'Statement' && label === 'Period') {
@@ -114,6 +126,7 @@ export function parseStatement(text: string): Portfolio {
     summaries.add(key)
     const quantity = amount(field('Quantity'))
     if (!symbol || !currency || quantity === null) throw Error('Unsupported position format.')
+    if (quantity === 0) continue
     const holding = {
       symbol, name: symbol, currency, quantity,
       assetClass: field('Asset Category') === 'Stocks' ? 'STK' : 'OTHER',
@@ -136,7 +149,7 @@ export function parseStatement(text: string): Portfolio {
     if (row.realized !== null) row.realizedCurrency = result.currency
     const symbol = chartSymbol(row.symbol)
     if (listings.has(symbol)) row.exchange = listings.get(symbol)
-    else if (stocks.includes(row.symbol)) row.exchange = ['SPY', 'IWM'].includes(row.symbol) ? 'ARCA' : 'NASDAQ'
+    else if (stocks.includes(row.symbol)) row.usListing = true
   }
   if (!result.period || !result.currency || (result.net === null && !result.holdings.length)) {
     throw Error('Choose a single English IBKR Activity Statement CSV with NAV or Open Positions.')

@@ -2,11 +2,17 @@ import type { MenuPage } from './menu.ts'
 import { parseFlex, syncFlex } from './flex.ts'
 import { canvas, message } from './display.ts'
 import { enabled, estimate, setKey, stopQuotes, watch } from './live.ts'
-import { chartSymbol, hasUSChart, parseStatement, type Amount, type Holding, type Portfolio } from './statement.ts'
+import { chartSymbol, hasUSChart, type Amount, type Holding, type Portfolio } from './statement.ts'
+import { parseMappedPositionsCsv, UnknownBrokerCsvError, type ColumnMapping } from './brokers.ts'
+import {
+  hasOle2CompoundFileSignature, hasZipArchiveSignature, labelFlexPortfolio, parseCsvImport, portfolioContext,
+  portfolioForStorage, suggestedMapping, validateStoredPortfolioDetailed
+} from './portfolioImport.ts'
 
 type Metric = [string, Amount, boolean?]
 type Render = (frame: HTMLCanvasElement, status: string, stats?: MenuPage) => void
 export type Selection = { holding: Holding, fromMovers?: boolean }
+export const flexSyncDeadlineMs = 90_000
 const el = (id: string) => document.getElementById(id)!
 
 function format([label, value, signed]: Metric) {
@@ -65,7 +71,9 @@ function frame(data: Portfolio, page: number) {
   const items = all.slice(page * 6, page * 6 + 6)
   ctx.fillStyle = 'white'
   ctx.font = 'bold 26px sans-serif'
-  const heading = statsPages > 1 ? `Stats ${page + 1}/${statsPages} · ${data.currency}` : 'Portfolio · ' + data.currency
+  const suffix = data.currency ? ' · ' + data.currency : ''
+  const source = data.source?.label ?? 'Portfolio' + suffix
+  const heading = statsPages > 1 ? `${source} ${page + 1}/${statsPages}` : source
   ctx.fillText(heading, 10, 29, 375)
   ctx.textAlign = 'right'
   ctx.font = 'bold 21px sans-serif'
@@ -92,25 +100,75 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
   const file = el('statement') as HTMLInputElement
   const csv = el('csv') as HTMLTextAreaElement
   const paste = el('paste') as HTMLDetailsElement
+  const mappingDetails = el('mapping') as HTMLDetailsElement
+  const mappingFields = el('mappingFields')
+  const mappingStatus = el('mappingStatus')
   const note = el('portfolioNote')
   const filter = el('filter') as HTMLInputElement
+  const filterLabel = el('filterLabel')
   const positions = el('positions')
   const storageKey = 'sightline.portfolio.v1'
+  const remember = el('rememberPortfolio') as HTMLInputElement
   let current: Portfolio | undefined
   let statement: Portfolio | undefined
+  let renderedBalancesKey: string | undefined
+  let renderedPositionsKey: string | undefined
+  let storageNotice = ''
+  let storedText: string | null | undefined
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
-    if (saved?.period && Array.isArray(saved.holdings) && typeof saved.currency === 'string') statement = saved
-  } catch {}
+    storedText = localStorage.getItem(storageKey)
+    remember.checked = storedText !== null
+    const stored = validateStoredPortfolioDetailed(JSON.parse(storedText || 'null'))
+    statement = stored.portfolio
+    if (storedText !== null && !statement) localStorage.removeItem(storageKey)
+    if (stored.droppedHoldings) storageNotice = 'Some saved positions could not be restored.'
+  } catch {
+    if (storedText != null) {
+      try { localStorage.removeItem(storageKey) } catch {}
+    }
+  }
   function persist(data: Portfolio | undefined) {
     try {
-      if (data) localStorage.setItem(storageKey, JSON.stringify(data))
+      if (!remember.checked) localStorage.removeItem(storageKey)
+      else if (data) localStorage.setItem(storageKey, JSON.stringify(portfolioForStorage(data)))
       else localStorage.removeItem(storageKey)
-    } catch {}
+      storageNotice = ''
+      return true
+    } catch {
+      // A failed setItem leaves any previous value intact. Remove it best-effort
+      // so an older portfolio cannot silently reappear on the next launch.
+      try { localStorage.removeItem(storageKey) } catch {}
+      storageNotice = remember.checked && data
+        ? 'Open in memory, but not saved on this device.'
+        : 'Portfolio storage could not be updated on this device.'
+      return false
+    }
   }
+  function noteFor(data: Portfolio) {
+    return portfolioContext(data) + (storageNotice ? ' · ' + storageNotice : '')
+  }
+  remember.addEventListener('change', () => {
+    persist(statement ?? current)
+    if (current) note.textContent = noteFor(current)
+  })
   let page = 0
   let request: AbortController | undefined
   let active = false
+  const clearButton = el('clearStatement') as HTMLButtonElement
+  let clearArmed = false
+  let clearTimer: number | undefined
+  function resetClearConfirmation() {
+    clearArmed = false
+    if (clearTimer !== undefined) window.clearTimeout(clearTimer)
+    clearTimer = undefined
+    clearButton.textContent = 'Clear portfolio'
+  }
+  function armClearConfirmation() {
+    clearArmed = true
+    clearButton.textContent = 'Confirm clear'
+    if (clearTimer !== undefined) window.clearTimeout(clearTimer)
+    clearTimer = window.setTimeout(resetClearConfirmation, 4000)
+  }
   const flex = el('flex') as HTMLDetailsElement
   const token = el('flexToken') as HTMLInputElement
   const query = el('flexQuery') as HTMLInputElement
@@ -118,17 +176,29 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
   const progress = el('flexStatus')
   const priceKey = el('priceKey') as HTMLInputElement
   const priceStatus = el('priceStatus')
+  const priceStatusState = el('priceStatusState')
+  const priceStatusDetail = el('priceStatusDetail')
+  function writePriceStatus(state: string, detail = '') {
+    if (priceStatusState.textContent !== state) priceStatusState.textContent = state
+    priceStatusDetail.textContent = detail
+  }
   function configure(value: string) {
     setKey(value)
     priceKey.value = ''
     el('stopPrices').hidden = !enabled()
     el('connectPrices').textContent = enabled() ? 'Replace key' : 'Start quotes'
     priceStatus.hidden = !enabled()
-    priceStatus.textContent = enabled() ? 'Open a US stock or load a statement.' : ''
+    writePriceStatus(enabled() ? 'Open a US stock or import a portfolio.' : '')
   }
   el('connectPrices').onclick = () => {
-    if (!priceKey.value.trim()) return priceKey.focus()
-    configure(priceKey.value)
+    const key = priceKey.value.trim()
+    if (!key) return priceKey.focus()
+    if (key === token.value.trim()) {
+      priceStatus.hidden = false
+      writePriceStatus('That matches your IBKR Flex token. Enter your Finnhub API key instead.')
+      return priceKey.focus()
+    }
+    configure(key)
     if (statement) track(statement)
   }
   el('stopPrices').onclick = () => {
@@ -143,10 +213,10 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
     watch(symbols, (prices, status) => {
       const view = estimate(data, prices)
       const { count, complete, oldest } = view.coverage!
-      priceStatus.textContent = status + ' · ' + count + '/' + data.holdings.length + ' recent' +
+      writePriceStatus(status, (status ? ' · ' : '') + count + '/' + data.holdings.length + ' recent' +
         (count ? ' · Oldest ' + new Date(oldest).toLocaleTimeString() : '') +
         (!complete ? ' · Totals need fresh quotes for all positions and a USD account.' : '') +
-        (new Set(symbols).size > 50 ? ' First 50 eligible symbols only.' : '')
+        (new Set(symbols).size > 50 ? ' First 50 eligible symbols only.' : ''))
       show(view)
     })
   }
@@ -164,12 +234,12 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
     request = controller
     sync.disabled = true
     progress.textContent = 'Requesting your report from IBKR…'
-    const timeout = window.setTimeout(() => controller.abort('timeout'), 45000)
+    const timeout = window.setTimeout(() => controller.abort('timeout'), flexSyncDeadlineMs)
     try {
       const report = syncFlex(token.value.trim(), query.value.trim(), controller.signal)
       token.value = ''
       const data = await report
-      if (active && !controller.signal.aborted) replaceStatement(data)
+      if (active && !controller.signal.aborted) replaceStatement(labelFlexPortfolio(data))
     } catch (error) {
       if (controller.signal.reason === 'timeout') progress.textContent = 'IBKR timed out. Try again later.'
       else if (!controller.signal.aborted) progress.textContent = error instanceof Error ? error.message : 'Sync failed.'
@@ -195,15 +265,17 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
 
   function draw() {
     if (!current || !active) return
-    const status = 'IBKR statement · ' + current.period
+    const status = portfolioContext(current)
     const pages = statsPageCount(current)
+    const source = current.source?.label ?? 'Portfolio'
+    const estimate = current.coverage && !/estimate/i.test(source) ? 'Est. · ' : ''
     const stats: MenuPage = {
       items: [],
       panel: {
-        label: (current.coverage ? 'Est.' : 'Portfolio') + (pages > 1 ? ' ' + (Math.min(page, pages - 1) + 1) + '/' + pages : ''),
-        title: current.currency + '    ' + (current.coverage ? current.coverage.count + '/' + current.holdings.length + ' priced' : current.holdings.length + ' positions'),
+        label: estimate + source + (pages > 1 ? ' ' + (Math.min(page, pages - 1) + 1) + '/' + pages : ''),
+        title: [current.currency, current.coverage ? current.coverage.count + '/' + current.holdings.length + ' priced' : current.holdings.length + ' positions'].filter(Boolean).join('    '),
         rows: metrics(current).slice(page * 6, page * 6 + 6).map(item => [item[0], format(item)]),
-        footer: current.period + (current.holdings.length || pages > 1 ? '   ·   Swipe to browse' : '   ·   Tap for Home')
+        footer: [current.period, current.holdings.length || pages > 1 ? 'Swipe to browse' : 'Tap for Home'].filter(Boolean).join('   ·   ')
       }
     }
     render(frame(current, page), status, stats)
@@ -212,14 +284,28 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
   function show(data: Portfolio) {
     current = data
     page = Math.min(page, statsPageCount(data) - 1)
-    note.textContent = data.currency + ' · Statement · ' + data.period
+    note.textContent = noteFor(data)
     el('importHelp').hidden = true
-    el('balances').replaceChildren(...metrics(data).map(cell))
+    const balanceMetrics = metrics(data)
+    const balancesKey = JSON.stringify(balanceMetrics)
+    if (balancesKey !== renderedBalancesKey) {
+      el('balances').replaceChildren(...balanceMetrics.map(cell))
+      renderedBalancesKey = balancesKey
+    }
     el('positionsTitle').hidden = false
-    filter.hidden = data.holdings.length < 5
-    if (filter.hidden) filter.value = ''
-    const expanded = new Set(Array.from(positions.querySelectorAll('details[open]'), item => item.id))
-    positions.replaceChildren(...data.holdings.map((row, index) => {
+    filterLabel.hidden = data.holdings.length < 5
+    if (filterLabel.hidden) filter.value = ''
+    const positionsKey = JSON.stringify([data.coverage, data.holdings])
+    const activeElement = document.activeElement as HTMLElement | null
+    const focusedPosition = positionsKey !== renderedPositionsKey && activeElement && positions.contains(activeElement)
+      ? {
+          symbol: activeElement.closest('.position')?.querySelector('summary strong')?.textContent,
+          control: activeElement.tagName === 'BUTTON' ? 'button' : 'summary'
+        }
+      : undefined
+    const expanded = positionsKey === renderedPositionsKey ? new Set<string>() :
+      new Set(Array.from(positions.querySelectorAll('details[open]'), item => item.id))
+    if (positionsKey !== renderedPositionsKey) positions.replaceChildren(...data.holdings.map((row, index) => {
       const section = document.createElement('div')
       section.className = 'position'
       const details = document.createElement('details')
@@ -258,41 +344,130 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
       section.append(details, action)
       return section
     }))
+    if (positionsKey !== renderedPositionsKey && focusedPosition?.symbol) {
+      const row = Array.from(positions.querySelectorAll('.position')).find(candidate =>
+        candidate.querySelector('summary strong')?.textContent === focusedPosition.symbol)
+      const target = row?.querySelector(focusedPosition.control === 'button' ? 'button' : 'summary')
+      if (target instanceof HTMLElement) target.focus()
+    }
+    if (positionsKey !== renderedPositionsKey) renderedPositionsKey = positionsKey
     filterPositions()
     draw()
   }
 
   function clear() {
     current = undefined
+    renderedBalancesKey = undefined
+    renderedPositionsKey = undefined
     el('positions').replaceChildren()
     el('balances').replaceChildren()
     el('positionsTitle').hidden = true
     el('importHelp').hidden = false
-    filter.hidden = true
+    filterLabel.hidden = true
     note.textContent = ''
   }
 
   function stop() {
+    resetClearConfirmation()
     priceKey.value = ''
     stopQuotes()
     active = false
     cancelSync()
+    hideMapping()
     clear()
   }
 
   function refresh() {
     if (!active) return
     el('clearStatement').hidden = !statement
-    el('showMovers').hidden = !statement?.holdings.some(hasUSChart)
+    el('showMovers').hidden = !statement?.period || !statement.holdings.some(hasUSChart)
     if (statement) return track(statement)
-    note.textContent = 'Sync a snapshot from IBKR Flex or import a statement. Use Finnhub for estimated US stock values.'
-    render(message('No IBKR portfolio yet', 'Sync on iPhone · Tap for menu'), 'Waiting for portfolio')
+    note.textContent = 'No portfolio imported.'
+    render(message('No portfolio yet', 'Sync or import on your phone · Tap for menu'), 'Waiting for portfolio')
+  }
+
+  let unmappedCsv = ''
+  const mappingSpec: [keyof ColumnMapping, string, boolean][] = [
+    ['symbol', 'Symbol column', true],
+    ['quantity', 'Quantity column', true],
+    ['price', 'Price column (optional)', false],
+    ['value', 'Market value column (optional)', false],
+    ['average', 'Average cost column (optional)', false],
+    ['name', 'Name column (optional)', false],
+    ['currency', 'Currency column (optional)', false]
+  ]
+
+  function hideMapping() {
+    unmappedCsv = ''
+    mappingDetails.hidden = true
+    mappingDetails.open = false
+    mappingStatus.textContent = ''
+    mappingFields.replaceChildren()
+  }
+
+  function showMapping(headers: string[]) {
+    const suggestions = suggestedMapping(headers)
+    mappingFields.replaceChildren(...mappingSpec.map(([key, labelText, required]) => {
+      const row = document.createElement('p')
+      const label = document.createElement('label')
+      const caption = document.createElement('span')
+      caption.textContent = labelText + ' '
+      const select = document.createElement('select')
+      select.id = 'map-' + key
+      select.name = key
+      select.required = required
+      select.add(new Option(required ? 'Choose column' : 'Not imported', ''))
+      for (const header of headers) select.add(new Option(header, header))
+      const suggested = suggestions[key]
+      if (suggested) select.value = suggested
+      select.oninput = () => { mappingStatus.textContent = '' }
+      label.append(caption, select)
+      row.append(label)
+      return row
+    }))
+    mappingDetails.hidden = false
+    mappingDetails.open = true
+    mappingDetails.querySelector('summary')?.focus()
+  }
+
+  function readMapping(): ColumnMapping | undefined {
+    const value = (key: keyof ColumnMapping) => (el('map-' + key) as HTMLSelectElement).value
+    const symbol = value('symbol')
+    const quantity = value('quantity')
+    if (!symbol || !quantity) {
+      const missing = symbol ? 'quantity' : 'symbol'
+      mappingStatus.textContent = `Map the ${missing} column before importing.`
+      ;(el('map-' + missing) as HTMLSelectElement).focus()
+      return undefined
+    }
+    const mapped: ColumnMapping = { symbol, quantity }
+    for (const key of ['price', 'value', 'average', 'name', 'currency'] as const) {
+      const selected = value(key)
+      if (selected) mapped[key] = selected
+    }
+    return mapped
+  }
+
+  el('importMapped').onclick = () => {
+    if (!unmappedCsv) {
+      mappingStatus.textContent = 'Import an unrecognized CSV before mapping columns.'
+      return
+    }
+    const mapped = readMapping()
+    if (!mapped) return
+    try {
+      replaceStatement(parseMappedPositionsCsv(unmappedCsv, mapped))
+    } catch (error) {
+      mappingStatus.textContent = error instanceof Error ? error.message : 'Check the column mapping.'
+    }
   }
 
   el('importStatement').onclick = () => file.click()
   function replaceStatement(data: Portfolio) {
+    resetClearConfirmation()
     cancelSync()
     flex.open = false
+    hideMapping()
     statement = data
     persist(statement)
     csv.value = ''
@@ -303,17 +478,44 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
     refresh()
     onReplace()
   }
+  function decodeBytes(bytes: ArrayBuffer) {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    } catch {
+      return new TextDecoder('windows-1252').decode(bytes)
+    }
+  }
+
   async function importStatement(input: Blob) {
     cancelSync()
+    hideMapping()
+    let text = ''
+    let mappingShown = false
     try {
-      if (input.size > 10 * 1024 * 1024) throw Error('Choose a CSV smaller than 10 MB.')
-      const text = await input.text()
+      if (input.size > 10 * 1024 * 1024) throw Error('Choose a CSV or XML file smaller than 10 MB.')
+      const bytes = await input.arrayBuffer()
+      if (hasOle2CompoundFileSignature(bytes)) {
+        throw Error('Excel xls files are not supported. Save or export the data as CSV instead.')
+      }
+      text = decodeBytes(bytes)
       if (!active) return
-      replaceStatement(text.trimStart().startsWith('<') ? parseFlex(text) : parseStatement(text))
+      if (text.startsWith('\u00d0\u00cf\u0011\u00e0')) {
+        throw Error('Excel xls files are not supported. Save or export the data as CSV instead.')
+      }
+      if (text.trimStart().startsWith('%PDF-')) throw Error('PDFs are not supported. Export a positions or activity CSV instead.')
+      if (hasZipArchiveSignature(text)) throw Error('Excel xlsx files are not supported. Save or export the data as CSV instead.')
+      replaceStatement(text.trimStart().startsWith('<') ? labelFlexPortfolio(parseFlex(text)) : parseCsvImport(text))
     } catch (error) {
-      note.textContent = error instanceof Error ? error.message : 'Unable to import statement.'
+      if (error instanceof UnknownBrokerCsvError && error.headers.length) {
+        unmappedCsv = text
+        showMapping(error.headers)
+        note.textContent = error.message + ' Choose the position columns below.'
+        mappingShown = true
+      } else {
+        note.textContent = error instanceof Error ? error.message : 'Unable to import portfolio file.'
+      }
     }
-    window.scrollTo(0, 0)
+    if (!mappingShown) window.scrollTo(0, 0)
   }
   el('importText').onclick = () => importStatement(new Blob([csv.value]))
   file.onchange = () => {
@@ -322,10 +524,13 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
     if (input) void importStatement(input)
   }
   el('clearStatement').onclick = () => {
+    if (!clearArmed) return armClearConfirmation()
+    resetClearConfirmation()
     cancelSync()
     configure('')
     statement = undefined
     persist(undefined)
+    hideMapping()
     csv.value = ''
     filter.value = ''
     page = 0
@@ -335,6 +540,7 @@ export function portfolio(render: Render, open: (selection: Selection) => void, 
   }
   return {
     stop,
+    pause() { cancelSync() },
     get current() { return current ?? statement },
     get statement() { return statement },
     start() { active = true; refresh() },

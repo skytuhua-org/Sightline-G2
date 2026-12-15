@@ -12,8 +12,36 @@ const page = {
   items: ['Portfolio', 'Holdings', 'Quotes & charts']
 }
 
-function setup(t, rejectPatch = false) {
-  const layouts = [], images = [], updates = [], actions = []
+function setup(t, rejectPatch = false, hangMethod) {
+  const layouts = [], images = [], updates = [], actions = [], statuses = [], timers = [], encodes = []
+  let nextTimer = 1
+  const clock = {
+    timers,
+    now: 0,
+    fire(ms) {
+      let count = 0
+      for (const timer of [...timers]) {
+        if (timer.ms !== ms || timer.cleared || timer.done) continue
+        timer.done = true
+        count++
+        timer.fn()
+      }
+      return count
+    },
+    advance(ms) {
+      const target = clock.now + ms
+      for (;;) {
+        const next = timers
+          .filter(timer => !timer.cleared && !timer.done && timer.due <= target)
+          .sort((a, b) => a.due - b.due)[0]
+        if (!next) break
+        clock.now = next.due
+        next.done = true
+        next.fn()
+      }
+      clock.now = target
+    }
+  }
   const host = {
     onEvenHubEvent(fn) { this.emit = fn },
     onDeviceStatusChanged(fn) { this.status = fn },
@@ -25,7 +53,28 @@ function setup(t, rejectPatch = false) {
       return ImageRawDataUpdateResult.success
     }
   }
-  globalThis.window = { setTimeout }
+  if (hangMethod) {
+    const original = host[hangMethod]
+    let hanging = true
+    host[hangMethod] = function (...args) {
+      if (hanging) {
+        hanging = false
+        return new Promise(() => {})
+      }
+      return original.apply(this, args)
+    }
+  }
+  globalThis.window = {
+    setTimeout(fn, ms) {
+      const timer = { id: nextTimer++, fn, ms, due: clock.now + ms, done: false, cleared: false }
+      timers.push(timer)
+      return timer.id
+    },
+    clearTimeout(id) {
+      const timer = timers.find(timer => timer.id === id)
+      if (timer) timer.cleared = true
+    }
+  }
   globalThis.document = {
     createElement() {
       return {
@@ -35,7 +84,7 @@ function setup(t, rejectPatch = false) {
             getImageData() { return { data: new Uint8Array(4) } }
           }
         },
-        toBlob(callback) { callback(new Blob(['tile'])) }
+        toBlob(callback) { encodes.push(1); callback(new Blob(['tile'])) }
       }
     }
   }
@@ -43,9 +92,13 @@ function setup(t, rejectPatch = false) {
     delete globalThis.window
     delete globalThis.document
   })
-  const display = glasses(() => {}, action => actions.push(action), async () => host)
+  const display = glasses((text, ready) => statuses.push([text, ready]), action => actions.push(action), async () => host)
   display.showList(page)
-  return { display, host, layouts, images, updates, actions }
+  return { display, host, layouts, images, updates, actions, statuses, clock, encodes }
+}
+
+async function flushGlasses() {
+  for (let i = 0; i < 8; i++) await drain()
 }
 
 test('native scroll and matching pages send nothing, refresh patches only changed text', async t => {
@@ -107,6 +160,54 @@ test('loading text costs no tiles and unchanged chart frames are not resent', as
   assert.equal(images.length, 4)
 })
 
+test('repeating the identical chart frame skips tile encoding and sending entirely', async t => {
+  const { display, images, encodes } = setup(t)
+  await drain()
+  const frame = {}
+  display.show(frame)
+  await flushGlasses()
+  assert.deepEqual(images, ['chart0', 'chart1', 'chart2', 'chart3'])
+  assert.equal(encodes.length, 4)
+  display.show(frame)
+  await flushGlasses()
+  assert.equal(encodes.length, 4, 'identical frame must not be re-encoded')
+  assert.equal(images.length, 4, 'identical frame must not be resent')
+  display.show({})
+  await flushGlasses()
+  assert.equal(encodes.length, 8, 'a new frame object is encoded')
+  assert.equal(images.length, 4, 'byte-identical tiles still dedupe network sends')
+})
+
+test('a reconnect rebuild resends the identical frame tiles but does not re-encode them', async t => {
+  const { display, host, images, encodes } = setup(t)
+  await drain()
+  const frame = {}
+  display.show(frame)
+  await flushGlasses()
+  assert.equal(images.length, 4)
+  assert.equal(encodes.length, 4)
+  host.status({ connectType: DeviceConnectType.Disconnected })
+  host.status({ connectType: DeviceConnectType.Connected })
+  await flushGlasses()
+  assert.equal(images.length, 8, 'tiles are resent because glasses memory cannot be trusted after reconnect')
+  assert.equal(encodes.length, 4, 'encoding is a pure function of frame pixels and is not repeated')
+})
+
+test('navigating away from the chart invalidates the identical-frame send skip', async t => {
+  const { display, images, encodes } = setup(t)
+  await drain()
+  const frame = {}
+  display.show(frame)
+  await flushGlasses()
+  assert.equal(images.length, 4)
+  display.showList(page)
+  await flushGlasses()
+  display.show(frame)
+  await flushGlasses()
+  assert.equal(images.length, 8, 'tiles are resent after non-chart navigation replaced the page')
+  assert.equal(encodes.length, 4, 'pixels are unchanged so no re-encoding is needed')
+})
+
 test('synchronous menu changes send only the latest layout', async t => {
   const { display, layouts, images } = setup(t)
   await drain()
@@ -154,4 +255,235 @@ test('foreground and reconnect redraw the current menu without sending navigatio
   assert.deepEqual(layouts.at(-1).listObject[0].itemContainer.itemName, picker.items)
   assert.deepEqual(actions, ['cancel', 'cancel'])
   assert.deepEqual(images, [])
+})
+
+test('backgrounded glasses ignore stray input until foreground enter re-enables it', async t => {
+  const { host, actions, layouts } = setup(t)
+  await flushGlasses()
+  const strayEvents = [
+    { sysEvent: { eventType: Event.SCROLL_TOP_EVENT } },
+    { textEvent: { eventType: Event.SCROLL_BOTTOM_EVENT } },
+    { sysEvent: { eventType: Event.CLICK_EVENT } },
+    { textEvent: { eventType: Event.DOUBLE_CLICK_EVENT } },
+    { sysEvent: { eventType: Event.LONG_PRESS_EVENT } },
+    { textEvent: { eventType: Event.LONG_PRESS_RELEASE_EVENT } },
+    { listEvent: { eventType: Event.CLICK_EVENT, currentSelectItemIndex: 2 } },
+    { listEvent: { eventType: Event.DOUBLE_CLICK_EVENT } },
+    { listEvent: { eventType: Event.LONG_PRESS_EVENT } }
+  ]
+
+  for (const exitType of [Event.FOREGROUND_EXIT_EVENT, Event.SYSTEM_EXIT_EVENT, Event.ABNORMAL_EXIT_EVENT]) {
+    host.emit({ sysEvent: { eventType: Event.FOREGROUND_ENTER_EVENT } })
+    await flushGlasses()
+    host.emit({ sysEvent: { eventType: exitType } })
+    assert.equal(actions.at(-1), 'cancel')
+    const actionCount = actions.length
+    const layoutCount = layouts.length
+
+    for (const event of strayEvents) host.emit(event)
+    await flushGlasses()
+
+    assert.equal(actions.length, actionCount, `stray input after exit ${exitType} must not emit gestures`)
+    assert.equal(layouts.length, layoutCount, `stray input after exit ${exitType} must not mutate the menu`)
+  }
+
+  host.emit({ sysEvent: { eventType: Event.FOREGROUND_ENTER_EVENT } })
+  await flushGlasses()
+  const actionCount = actions.length
+  host.emit({ sysEvent: { eventType: Event.SCROLL_TOP_EVENT } })
+  host.emit({ textEvent: { eventType: Event.SCROLL_BOTTOM_EVENT } })
+  host.emit({ sysEvent: { eventType: Event.CLICK_EVENT } })
+  host.emit({ textEvent: { eventType: Event.LONG_PRESS_EVENT } })
+  host.emit({ sysEvent: { eventType: Event.LONG_PRESS_RELEASE_EVENT } })
+  host.emit({ listEvent: { eventType: Event.CLICK_EVENT, currentSelectItemIndex: 2 } })
+  host.emit({ textEvent: { eventType: Event.DOUBLE_CLICK_EVENT } })
+  assert.deepEqual(actions.slice(actionCount), [-1, 1, 'tap', 'hold', 'release', { select: 2 }, 'back'])
+})
+
+test('a lifecycle event bundled with stale list input wins before dispatch', async t => {
+  const { host, actions } = setup(t)
+  await flushGlasses()
+  host.emit({ sysEvent: { eventType: Event.FOREGROUND_EXIT_EVENT } })
+  assert.equal(actions.at(-1), 'cancel')
+  const afterExit = actions.length
+
+  host.emit({
+    listEvent: { eventType: Event.CLICK_EVENT, currentSelectItemIndex: 2 },
+    sysEvent: { eventType: Event.FOREGROUND_ENTER_EVENT }
+  })
+  await flushGlasses()
+  assert.equal(actions.length, afterExit, 'bundled stale list input must not emit a select while inactive')
+
+  host.emit({ sysEvent: { eventType: Event.CLICK_EVENT } })
+  assert.equal(actions.at(-1), 'tap', 'bundled foreground enter must still reactivate input')
+})
+
+test('a lifecycle text event is not hidden by a bundled non-lifecycle system event', async t => {
+  const { host, actions } = setup(t)
+  await flushGlasses()
+  host.emit({ sysEvent: { eventType: Event.FOREGROUND_EXIT_EVENT } })
+  assert.equal(actions.at(-1), 'cancel')
+
+  host.emit({
+    sysEvent: { eventType: Event.CLICK_EVENT },
+    textEvent: { eventType: Event.FOREGROUND_ENTER_EVENT }
+  })
+  await flushGlasses()
+  host.emit({ sysEvent: { eventType: Event.CLICK_EVENT } })
+  assert.equal(actions.at(-1), 'tap', 'foreground enter must win regardless of which input field carries it')
+})
+
+test('a hung page create times out and retry recovers the menu flush', async t => {
+  const { layouts, statuses, clock } = setup(t, false, 'createStartUpPageContainer')
+  await drain()
+  assert.equal(layouts.length, 0)
+  assert.equal(clock.fire(8000), 1)
+  await flushGlasses()
+  assert.deepEqual(statuses.at(-1), ['G2 · retrying', false])
+  assert.equal(clock.fire(1000), 1)
+  await flushGlasses()
+  assert.equal(layouts.length, 1)
+  assert.deepEqual(statuses.at(-1), ['G2 · menu', true])
+})
+
+test('a hung page rebuild times out and retry recovers the menu flush', async t => {
+  const { display, layouts, statuses, clock } = setup(t, false, 'rebuildPageContainer')
+  await drain()
+  assert.equal(layouts.length, 1)
+  display.showList({ ...page, items: ['Different layout'] })
+  await drain()
+  assert.equal(layouts.length, 1)
+  assert.equal(clock.fire(8000), 1)
+  await flushGlasses()
+  assert.deepEqual(statuses.at(-1), ['G2 · retrying', false])
+  assert.equal(clock.fire(1000), 1)
+  await flushGlasses()
+  assert.equal(layouts.length, 2)
+  assert.deepEqual(layouts.at(-1).listObject[0].itemContainer.itemName, ['Different layout'])
+  assert.deepEqual(statuses.at(-1), ['G2 · menu', true])
+})
+
+test('a hung text patch falls back to a bounded native rebuild', async t => {
+  const { display, layouts, statuses, clock } = setup(t, false, 'textContainerUpgrade')
+  await drain()
+  const changed = structuredClone(page)
+  changed.panel.rows[0][1] = '$9'
+  display.showList(changed)
+  await drain()
+  assert.equal(layouts.length, 1)
+  assert.equal(clock.fire(8000), 1)
+  await flushGlasses()
+  assert.equal(layouts.length, 2)
+  assert.ok(layouts.at(-1).textObject.some(text => text.content === '$9'))
+  assert.deepEqual(statuses.at(-1), ['G2 · menu', true])
+})
+
+test('a hung image send times out and retry resends the current chart', async t => {
+  const { display, images, statuses, clock } = setup(t, false, 'updateImageRawData')
+  await drain()
+  display.show({})
+  await drain()
+  assert.deepEqual(images, [])
+  assert.equal(clock.fire(8000), 1)
+  await flushGlasses()
+  assert.deepEqual(statuses.at(-1), ['G2 · retrying', false])
+  assert.equal(clock.fire(1000), 1)
+  await flushGlasses()
+  assert.deepEqual(images, ['chart0', 'chart1', 'chart2', 'chart3'])
+  assert.deepEqual(statuses.at(-1), ['G2 · sent', true])
+})
+
+test('the flush watchdog tolerates the worst-case bounded patch plus rebuild sequence', async t => {
+  const { display, host, statuses, clock } = setup(t, false, 'textContainerUpgrade')
+  await drain()
+  host.rebuildPageContainer = () => new Promise(() => {})
+  const changed = structuredClone(page)
+  changed.panel.rows[0][1] = '$9'
+  display.showList(changed)
+  await drain()
+
+  clock.advance(8000)
+  await flushGlasses()
+  clock.advance(7000)
+  await flushGlasses()
+  clock.advance(1000)
+  await flushGlasses()
+
+  assert.deepEqual(statuses.filter(([text]) => text.includes('stalled')), [])
+  assert.deepEqual(statuses.at(-1), ['G2 · retrying', false])
+})
+
+test('the flush watchdog tolerates serialized slow transports beyond 17 seconds in one flush', async t => {
+  const { display, host, images, statuses, clock } = setup(t)
+  await drain()
+  host.updateImageRawData = image => new Promise(resolve => {
+    window.setTimeout(() => {
+      images.push(image.containerName)
+      resolve(ImageRawDataUpdateResult.success)
+    }, 5000)
+  })
+  display.show({})
+  await drain()
+  // Four serialized tile sends at five seconds each: 20 seconds of legitimate work.
+  for (let tile = 0; tile < 4; tile++) {
+    clock.advance(5000)
+    await flushGlasses()
+  }
+  assert.deepEqual(images, ['chart0', 'chart1', 'chart2', 'chart3'])
+  assert.deepEqual(statuses.filter(([text]) => text.includes('stalled')), [])
+  assert.deepEqual(statuses.at(-1), ['G2 · sent', true])
+})
+
+test('consecutive transport failures back off to the four second retry cadence', async t => {
+  const { host, statuses, clock } = setup(t, false, 'createStartUpPageContainer')
+  host.createStartUpPageContainer = () => new Promise(() => {})
+  await drain()
+  assert.equal(clock.fire(8000), 1)
+  await flushGlasses()
+  assert.deepEqual(statuses.at(-1), ['G2 · retrying', false])
+  assert.equal(clock.fire(1000), 1, 'first retry fires quickly')
+  await flushGlasses()
+  assert.equal(clock.fire(8000), 1, 'the retried flush times out again')
+  await flushGlasses()
+  assert.deepEqual(statuses.at(-1), ['G2 · retrying', false])
+  assert.equal(clock.fire(1000), 0, 'no fast retry after a consecutive failure')
+  assert.equal(clock.fire(4000), 1, 'second consecutive retry backs off to four seconds')
+})
+
+test('a successful recovery restores the fast first retry for the next failure', async t => {
+  const { display, host, layouts, statuses, clock } = setup(t, false, 'createStartUpPageContainer')
+  await drain()
+  assert.equal(clock.fire(8000), 1)
+  await flushGlasses()
+  assert.equal(clock.fire(1000), 1)
+  await flushGlasses()
+  assert.equal(layouts.length, 1)
+  assert.deepEqual(statuses.at(-1), ['G2 · menu', true])
+  host.rebuildPageContainer = () => new Promise(() => {})
+  display.showList({ ...page, items: ['New layout'] })
+  await drain()
+  assert.equal(clock.fire(8000), 1)
+  await flushGlasses()
+  assert.deepEqual(statuses.at(-1), ['G2 · retrying', false])
+  assert.equal(clock.fire(1000), 1, 'a fresh failure after recovery gets the fast retry again')
+  assert.equal(clock.fire(4000), 0)
+})
+
+test('a late-settling timed-out patch invalidates recovery state and resends the current layout', async t => {
+  const { display, host, layouts, clock } = setup(t)
+  await drain()
+  let finishPatch
+  host.textContainerUpgrade = () => new Promise(resolve => { finishPatch = () => resolve(true) })
+  const changed = structuredClone(page)
+  changed.panel.rows[0][1] = '$9'
+  display.showList(changed)
+  await drain()
+
+  clock.advance(8000)
+  await flushGlasses()
+  assert.equal(layouts.length, 2)
+  finishPatch()
+  await flushGlasses()
+  assert.equal(layouts.length, 3)
+  assert.ok(layouts.at(-1).textObject.some(text => text.content === '$9'))
 })

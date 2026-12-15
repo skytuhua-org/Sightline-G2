@@ -37,6 +37,10 @@ async function test() {
       return body ? route.fulfill({ body, contentType: 'text/plain', headers: { 'Access-Control-Allow-Origin': '*' } }) : route.abort()
     })
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    const flexCopy = (await page.locator('#flex').textContent()).replace(/\s+/g, ' ')
+    assert.match(flexCopy, /successful sync replaces the portfolio saved on this device/i)
+    assert.match(flexCopy, /Never enter your IBKR password/i)
+    assert.match(flexCopy, /token goes directly to IBKR and is not saved/i)
     async function sync() {
       await page.click('#flex summary')
       await page.fill('#flexQuery', '12345')
@@ -50,12 +54,17 @@ async function test() {
     await page.evaluate(() => window.EvenAppBridge.handleEvenHubEventChanged({
       type: 'listEvent', jsonData: { eventType: 3, currentSelectItemIndex: 0 }
     }))
-    await page.waitForFunction(() => window.g2Title.includes('No IBKR portfolio'))
+    await page.waitForFunction(() => window.g2Title.includes('No portfolio'))
     await page.waitForSelector('#positions .position')
+    assert.match(await page.textContent('#portfolioNote'), /IBKR Flex snapshot/)
     assert.match(await page.textContent('#portfolioNote'), /2026-12-11/)
     assert.match(await page.textContent('#balances'), /12,345/)
     assert.match(await page.textContent('#positions'), /AAPL/)
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true)
+    assert.equal(await page.evaluate(() => localStorage.getItem('sightline.portfolio.v1')), null)
+    await page.check('#rememberPortfolio')
+    const savedPortfolio = await page.evaluate(() => JSON.parse(localStorage.getItem('sightline.portfolio.v1')))
+    assert.equal(savedPortfolio.source.label, 'IBKR Flex snapshot')
     const saved = await page.evaluate(() => JSON.stringify(localStorage))
     assert.ok(!saved.includes(token))
     assert.equal(requests.length, 4)
@@ -70,9 +79,35 @@ async function test() {
     await page.waitForFunction(() => document.querySelector('#portfolioNote').textContent.includes('single-account'))
     assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), saved)
     await page.click('#clearStatement')
+    await page.click('#clearStatement')
     await page.setInputFiles('#statement', { name: 'report.xml', mimeType: 'application/xml', buffer: Buffer.from(report) })
     await page.waitForSelector('#positions .position')
-    console.log('Flex sync, pending report, blocked origin, invalid report and file fallback passed.')
+    assert.match(await page.textContent('#portfolioNote'), /IBKR Flex snapshot/)
+
+    // The outer sync deadline is the configured 90 seconds, not the old 45 second cutoff.
+    const timed = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    timed.setDefaultTimeout(10000)
+    await timed.clock.install({ time: new Date('2026-12-15T11:59:00Z') })
+    await timed.addInitScript(() => {
+      window.flutter_inappwebview = {
+        async callHandler(_, request) {
+          return JSON.parse(request).method === 'createStartUpPageContainer' ? 0 : true
+        }
+      }
+    })
+    await timed.route(/^https:/, () => new Promise(() => {}))
+    await timed.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await timed.click('#flex summary')
+    await timed.fill('#flexQuery', '12345')
+    await timed.fill('#flexToken', token)
+    await timed.clock.pauseAt(new Date('2026-12-15T12:00:00Z'))
+    await timed.evaluate(() => document.querySelector('#syncFlex').click())
+    await timed.clock.runFor(89999)
+    assert.doesNotMatch(await timed.textContent('#flexStatus'), /timed out/i)
+    await timed.clock.runFor(1)
+    await timed.waitForFunction(() => document.querySelector('#flexStatus').textContent.includes('timed out'))
+    await timed.close()
+    console.log('Flex sync, pending report, blocked origin, invalid report, file fallback and 90s deadline passed.')
   } finally {
     await browser.close()
   }

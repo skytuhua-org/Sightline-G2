@@ -10,13 +10,15 @@ import { intervals, labels, stockHistory, type Candle } from './market.ts'
 import { chartSymbol, hasUSChart } from './statement.ts'
 import { portfolio, type Selection } from './portfolio.ts'
 import stocks from '../ibkr-symbols.json'
-import { chartFrame, decode, message, snapshotFrame, plot, preview, quote } from './display.ts'
+import { decode, message, snapshotFrame, plot, preview, quote } from './display.ts'
 import { glasses } from './glasses.ts'
 import { glassMenu, portfolioPanel, type Choice, type MenuPage, type Panel } from './menu.ts'
 import { marketOverview } from './overview.ts'
 import { moversView } from './movers.ts'
 import { navigation } from './navigation.ts'
 import { findMarket } from './search.ts'
+import { albumSnapshotDataUrl } from './snapshot.ts'
+import { cachedChartFrame } from './chartCache.ts'
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const symbol = element<HTMLSelectElement>('symbol')
@@ -56,7 +58,9 @@ function expandChart(expanded: boolean) {
 }
 expand.onclick = () => expandChart(!document.body.classList.contains('expanded'))
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') expandChart(false)
+  if (event.key !== 'Escape') return
+  if (noticeTimer !== undefined) return dismissAlert()
+  expandChart(false)
 })
 
 previewToggle.onclick = () => {
@@ -123,11 +127,30 @@ function showListOnGlasses(page: MenuPage) {
   if (noticeTimer === undefined) output.showList(page)
 }
 
+let noticeReturnFocus: HTMLElement | undefined
+document.addEventListener('focusin', event => {
+  const target = event.target
+  if (target instanceof HTMLElement && !target.closest('#notice')) noticeReturnFocus = target
+})
+
+function restoreNoticeFocus() {
+  const currentMode = document.querySelector<HTMLElement>('#mode button[aria-current="true"]')
+  const fallback = bell.hidden ? currentMode : bell
+  const target = noticeReturnFocus?.isConnected && !noticeReturnFocus.matches(':disabled') &&
+    noticeReturnFocus.getClientRects().length ? noticeReturnFocus : fallback
+  target?.focus()
+}
+
 function dismissAlert() {
   clearTimeout(noticeTimer)
   noticeTimer = undefined
   if (notifications.length) return showNextAlert()
-  element('notice').textContent = ''
+  const notice = element('notice')
+  const refocus = document.activeElement === notice
+  notice.hidden = true
+  element('noticeLabel').textContent = ''
+  element('noticeStatus').textContent = ''
+  if (refocus) restoreNoticeFocus()
   if (glassesList) output.showList(glassesList)
   else if (glassesFrame) output.show(glassesFrame)
 }
@@ -136,7 +159,11 @@ function showNextAlert() {
   const alert = notifications.shift()!
   const title = alert.symbol + ' reached $' + alert.price
   const detail = (alert.direction === 'above' ? 'At or above $' : 'At or below $') + alert.target
-  element('notice').textContent = title + ' · ' + detail
+  const notice = element('notice')
+  const text = title + ' · ' + detail
+  element('noticeLabel').textContent = text
+  element('noticeStatus').textContent = text + '. Dismiss notification.'
+  notice.hidden = false
   output.show(message(title, detail))
   noticeTimer = window.setTimeout(dismissAlert, 8000)
 }
@@ -380,7 +407,7 @@ function showHome() {
   const data = dashboard.current
   if (data) {
     if (data.holdings.length) options.push(['Holdings', () => { nav.push('holdings'); openHoldings() }])
-    if (data.holdings.some(hasUSChart)) options.push(['Movers', () => { nav.push('movers'); setMode('movers') }])
+    if (data.period && data.holdings.some(hasUSChart)) options.push(['Movers', () => { nav.push('movers'); setMode('movers') }])
   }
   if (favorites.items.length) options.push(['Favorites', () => { nav.push('favorites'); openFavorites() }])
   options.push(['Overview', () => { nav.push('overview'); setMode('overview') }], ['Quotes & charts', resumeMarket])
@@ -435,7 +462,7 @@ function search(text: string) {
   const ticker = text.trim().toUpperCase()
   const match = findMarket(text) ?? (/^[A-Z][A-Z0-9.-]{0,5}$/.test(ticker) ? ticker : undefined)
   if (!match) {
-    searchStatus.textContent = 'Enter one US stock or ETF. Try “Apple” or “SPY”.'
+    searchStatus.textContent = 'Enter a US stock or ETF, such as “Apple” or “SPY”.'
     return
   }
   selected = undefined
@@ -463,6 +490,8 @@ function openHolding(selection: Selection) {
   window.scrollTo(0, 0)
 }
 const dashboard = portfolio((frame, status, stats) => {
+  // A late portfolio quote callback must never replace a quote or chart the user opened.
+  if (mode === 'market' || nav.screen === 'quote' || nav.screen === 'chart') return
   render(frame, status, false, stats)
 }, selection => {
   nav.reset('home', 'holdings', 'quote')
@@ -475,6 +504,8 @@ const movers = moversView(element('moverList'), frame => render(frame, ''), hold
   if (nav.screen === 'movers') {
     menu.open({ label: 'Movers', title, rows: [], wide: true }, choices, goBack, nav.offset)
   }
+}, (title, detail) => {
+  if (nav.screen === 'movers') render(message(title, detail), '')
 })
 element('showMovers').onclick = () => { nav.reset('home', 'movers'); setMode('movers') }
 element('backPortfolio').onclick = () => { nav.reset(); setMode('portfolio') }
@@ -492,10 +523,13 @@ function render(frame: HTMLCanvasElement | undefined, status: string, marketChar
   screen.hidden = false
   latestBar.hidden = true
   if (frame) preview(screen, frame)
-  element('status').textContent = status
+  if (element('status').textContent !== status) element('status').textContent = status
   lastFrame = native ?? frame
   if (mode === 'portfolio' && nav.screen !== 'portfolio') {
+    // Refresh the open native list in place. Do not push navigation history or
+    // touch a quote/chart screen; glasses.ts patches unchanged geometry when possible.
     if (nav.screen === 'home' && menu.active) showHome()
+    if (nav.screen === 'holdings' && menu.active) openHoldings(nav.offset)
     return
   }
   if (lastFrame && !menu.active) showOnGlasses(lastFrame)
@@ -548,8 +582,11 @@ function selectMarket(refreshOnly = false) {
   element('heading').textContent = market
   pressed('interval', String(interval))
   pressed('style', style)
-  const exchange = ['SPY', 'IWM'].includes(market) ? 'AMEX' : holding?.exchange || (stocks.includes(market) ? 'NASDAQ' : '')
-  const pair = exchange && exchange !== 'US' ? exchange + ':' + market : market
+  const tradingViewExchange = holding?.exchange ? {
+    NASDAQ: 'NASDAQ', 'NASDAQ.NMS': 'NASDAQ', NYSE: 'NYSE',
+    ARCA: 'AMEX', NYSEARCA: 'AMEX', AMEX: 'AMEX', BATS: 'BATS'
+  }[holding.exchange] : undefined
+  const pair = tradingViewExchange ? tradingViewExchange + ':' + market : market
   openChart.href = 'https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(pair) + '&interval=' + (period === 1440 ? 'D' : period)
   error.textContent = ''
   // Fast responses can go straight to the quote without a loading-page rebuild.
@@ -612,9 +649,12 @@ function selectMarket(refreshOnly = false) {
       redraw = () => {
         const basis = basisToggle.checked ? average : undefined
         if (graphical()) {
-          render(chartFrame(bars, market, label, style, visibleBars, holding?.currency, indicator, basis), status, true)
+          render(cachedChartFrame({
+            bars, market, period: label, minutes: period, style, count: visibleBars,
+            currency: holding?.currency, indicator, basis
+          }), status, true)
         } else {
-          const { price, percent, precision } = quote(bars, holding?.currency)
+          const { price, percent, precision } = quote(bars, holding?.currency, period)
           const study = indicatorData(bars, indicator, visibleBars, precision).label
           const time = new Date(last.time * 1000).toISOString().slice(5, 16).replace('T', ' ')
           const rows: Panel['rows'] = [
@@ -645,7 +685,7 @@ function selectMarket(refreshOnly = false) {
     } finally {
       clearTimeout(loadingTimer)
       clearTimeout(timeout)
-      if (controller === request && mode === 'market') {
+      if (controller === request && mode === 'market' && !document.hidden) {
         refresh = window.setTimeout(controller.signal.aborted ? () => selectMarket(true) : load, 60_000)
       }
     }
@@ -653,7 +693,7 @@ function selectMarket(refreshOnly = false) {
   function showPhoneChart(bars: Candle[], basis?: number) {
     screen.hidden = true
     element('native').hidden = false
-    const { price, percent, change } = quote(bars, holding?.currency)
+    const { price, percent, change } = quote(bars, holding?.currency, period)
     element('lastPrice').textContent = price
     element('fullSymbol').textContent = market
     element('change').textContent = percent + ' in ' + label
@@ -684,7 +724,10 @@ function setMode(value: string) {
   element('search').hidden = mode !== 'market'
   element('gestures').hidden = mode !== 'market' && mode !== 'portfolio'
   openChart.hidden = mode === 'portfolio' || mode === 'overview' || mode === 'movers'
-  pressed('mode', mode === 'movers' ? 'portfolio' : mode)
+  const current = mode === 'movers' ? 'portfolio' : mode
+  for (const button of element('mode').querySelectorAll('button')) {
+    button.setAttribute('aria-current', String(button.value === current))
+  }
   if (mode === 'portfolio') {
     element('swipeHint').textContent = 'Review holdings'
     element('tapHint').textContent = 'Menu or holding quote'
@@ -742,7 +785,7 @@ async function snapshot(image: Blob | string) {
     savedSnapshot = snapshotFrame(source, 'SNAPSHOT   /   STATIC IMAGE')
     if (mode === 'image') render(savedSnapshot, 'Static image')
   } catch {
-    error.textContent = 'Could not read this snapshot. Choose a PNG or JPEG.'
+    error.textContent = 'Could not read this snapshot. Choose a PNG, JPEG, or WebP image.'
   }
 }
 
@@ -750,7 +793,13 @@ element('pick').onclick = async () => {
   if (!output.bridge) return file.click()
   try {
     const asset = await output.bridge.pickImageFromAlbum()
-    if (asset) await snapshot('data:' + asset.mimeType + ';base64,' + asset.base64)
+    if (asset) {
+      try {
+        await snapshot(albumSnapshotDataUrl(asset))
+      } catch (caught) {
+        error.textContent = caught instanceof Error ? caught.message : 'Could not read this snapshot. Choose a PNG, JPEG, or WebP image.'
+      }
+    }
   } catch {
     error.textContent = 'Could not open the photo library. Check photo access.'
   }
@@ -788,9 +837,16 @@ restoreMarket()
 setMode('portfolio')
 openHomeMenu()
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return
+  if (document.hidden) {
+    if (mode === 'market') cancelMarket()
+    dashboard.pause()
+    overview.pause()
+    movers.pause()
+    return
+  }
   // A foreground refresh must not replace the list, chart or menu being viewed.
   if (mode === 'market') selectMarket(true)
   if (mode === 'portfolio') dashboard.start()
   if (mode === 'overview') overview.start(dashboard.statement?.holdings ?? [])
+  if (mode === 'movers' && dashboard.statement) movers.start(dashboard.statement)
 })
