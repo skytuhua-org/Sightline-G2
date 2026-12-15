@@ -1,7 +1,9 @@
 import type { UTCTimestamp } from 'lightweight-charts'
 
-export const intervals = [1, 5, 15, 60, 1440]
-export const labels = ['1m', '5m', '15m', '1h', '1D']
+export const intervals = [1, 5, 15, 60, 1440, 10080, 43200]
+export const labels = ['1m', '5m', '15m', '1h', '1D', '1W', '1M']
+// Keep up to 420 bars (supports 390 full-session 1m/5m bars or 260 5Y weekly bars + >=20 indicator warm-up bars).
+export const historyBarLimit = 420
 
 export interface Candle {
   time: UTCTimestamp
@@ -26,21 +28,41 @@ function readVolume(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
-export const historyBarLimit = 80
+const timeframeByMinutes = new Map<number, string>([
+  [1, '1min'],
+  [5, '5min'],
+  [15, '15min'],
+  [60, '1hour'],
+  [1440, '1day'],
+  [10080, '1week'],
+  [43200, '1month']
+])
 
-export async function stockHistory(symbol: string, minutes: number, signal: AbortSignal) {
-  const frame = new Map([[1, '1min'], [5, '5min'], [15, '15min'], [60, '1hour'], [1440, '1day']]).get(minutes)
+function lookbackDays(minutes: number) {
+  switch (minutes) {
+    case 1: return 7
+    case 5: return 10
+    case 15: return 30
+    case 60: return 30
+    case 1440: return 450
+    case 10080: return 2000
+    case 43200: return 3650
+    default: return 30
+  }
+}
+
+export async function stockHistory(symbol: string, minutes: number, signal?: AbortSignal) {
+  const frame = timeframeByMinutes.get(minutes)
   if (!frame || !/^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol)) throw Error('Unsupported US stock or interval.')
   const today = new Date()
-  const days = minutes === 1440 ? 160 : minutes === 60 ? 14 : 7
+  const days = lookbackDays(minutes)
   const start = new Date(today.getTime() - days * 86400000)
   const params = new URLSearchParams({
     timeframe: frame, limit: '1000', start: start.toISOString().slice(0, 10), end: today.toISOString().slice(0, 10)
   })
   const url = 'https://fintable.io/api/v2/prices/' + symbol + '/history?'
   let data
-  // Minute charts need only the latest session. Query the current day directly instead
-  // of paying for a broad capped scan before the same narrow request on every refresh.
+  // Minute charts need only the latest session (~390 bars, well under Fintable's 1000-bar cap).
   if (minutes === 1) {
     for (let offset = 0; offset < days; offset++) {
       const date = new Date(today.getTime() - offset * 86400000).toISOString().slice(0, 10)
@@ -53,10 +75,10 @@ export async function stockHistory(symbol: string, minutes: number, signal: Abor
       if (data?.bars?.length >= 2) break
       data = undefined
     }
-    if (!data) throw Error('Recent minute bars unavailable. Choose another interval.')
+    if (!data) throw Error('Recent minute bars unavailable. Choose another bar size.')
   } else {
     const response = await fetch(url + params, { signal, redirect: 'error', referrerPolicy: 'no-referrer' })
-    if (!response.ok) throw Error('Fintable history unavailable for this symbol. Try another interval.')
+    if (!response.ok) throw Error('Fintable history unavailable for this symbol. Try another bar size.')
     data = (await response.json()).data
   }
   if (data?.symbol !== symbol || data.timeframe !== frame || data.currency !== 'USD' || !Array.isArray(data.bars)) {

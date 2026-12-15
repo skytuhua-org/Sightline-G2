@@ -6,7 +6,11 @@ import { mountAlerts, type PriceAlert } from './alerts.ts'
 import { createFavorites, type Favorite } from './favorites.ts'
 import { indicatorData, indicators, type Indicator } from './indicators.ts'
 import { holdingBasis } from './basis.ts'
-import { intervals, labels, stockHistory, type Candle } from './market.ts'
+import { intervals, stockHistory, type Candle } from './market.ts'
+import {
+  barSizes, chartPeriods, findBarSizeSpec, findPeriodSpec, minZoomBars,
+  resolveBarSizeChange, resolvePeriodChange, visibleBarCount, zoomInBars, zoomOutBars, type PeriodKey
+} from './chartPeriods.ts'
 import { chartSymbol, hasUSChart } from './statement.ts'
 import { portfolio, type Selection } from './portfolio.ts'
 import stocks from '../ibkr-symbols.json'
@@ -26,17 +30,13 @@ import { startVoiceCapture, stopVoice, voiceEnabled, type VoiceCaptureSession } 
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const symbol = element<HTMLSelectElement>('symbol')
-const zoomSelect = element<HTMLSelectElement>('zoom')
-const zoomLevels = [
-  [6, '6 bars · Ultra close'],
-  [12, '12 bars · Close'],
-  [24, '24 bars · Default'],
-  [36, '36 bars · Wide'],
-  [48, '48 bars · Full']
-] as const
-for (const [count, label] of zoomLevels) zoomSelect.add(new Option(label, String(count)))
-zoomSelect.value = '24'
-zoomSelect.onchange = () => changeZoom(Number(zoomSelect.value))
+const barSizeSelect = element<HTMLSelectElement>('barSize')
+for (const spec of barSizes) barSizeSelect.add(new Option(`${spec.label} · ${spec.name}`, String(spec.minutes)))
+barSizeSelect.value = '15'
+barSizeSelect.onchange = () => changeBarSize(Number(barSizeSelect.value))
+const zoomOutBtn = element<HTMLButtonElement>('zoomOut')
+const zoomInBtn = element<HTMLButtonElement>('zoomIn')
+const zoomBadge = element('zoomBadge')
 const indicatorSelect = element<HTMLSelectElement>('indicator')
 const basisToggle = element<HTMLInputElement>('basis')
 basisToggle.onchange = redrawChart
@@ -77,12 +77,14 @@ previewToggle.onclick = () => {
 let mode = 'market'
 let selected: Selection | undefined
 const nav = navigation()
-let interval = 2
+let currentPeriod: PeriodKey = '5D'
+let barMinutes = 15
+let zoomBars: number | undefined
+let loadedHistoryCount = 0
 let style = 'candles'
 let request: AbortController | undefined
 let refresh: number
 let savedSnapshot: HTMLCanvasElement | undefined
-let visibleBars = 24
 let lastSymbol: string | undefined
 let lastClosePrice: number | undefined
 let redraw: (() => void) | undefined
@@ -200,12 +202,14 @@ function populateSymbols(preferred?: string) {
   if (preferred) symbol.value = preferred
 }
 populateSymbols()
-labels.forEach((label, index) => {
+for (const spec of chartPeriods) {
   const button = document.createElement('button')
-  button.value = String(index)
-  button.textContent = label
-  element('interval').append(button)
-})
+  button.type = 'button'
+  button.value = spec.key
+  button.textContent = spec.key
+  button.setAttribute('aria-label', spec.name)
+  element('period').append(button)
+}
 
 function pressed(id: string, value: string) {
   for (const button of element(id).querySelectorAll('button')) {
@@ -297,30 +301,93 @@ function chooseSetting(label: string, value: string, choices: Choice[]) {
   menu.open({ label, title: value, rows: [[symbol.value, ''], ['Double tap to go back', '']] }, choices, goBack)
 }
 
-function chooseInterval() {
-  const periods: Choice[] = []
-  const names = ['1 minute', '5 minutes', '15 minutes', '1 hour', '1 day']
-  labels.forEach((_, index) => {
-    periods.push([names[index], () => { interval = index; selectMarket() }])
-  })
-  chooseSetting('Interval', labels[interval], periods)
+function periodCap(available = loadedHistoryCount) {
+  const target = visibleBarCount(currentPeriod, barMinutes)
+  return available > 0 ? Math.min(target, available) : target
+}
+
+function activeVisibleBars(available = loadedHistoryCount) {
+  const cap = periodCap(available)
+  return zoomBars !== undefined ? Math.min(cap, Math.max(minZoomBars, zoomBars)) : cap
+}
+
+function syncZoomControls(available = loadedHistoryCount) {
+  const cap = periodCap(available)
+  const count = activeVisibleBars(available)
+  zoomInBtn.disabled = count <= minZoomBars
+  zoomOutBtn.disabled = count >= cap
+  zoomBadge.textContent = zoomBars !== undefined && count < cap ? `${count} / ${cap} bars` : `${count} bars`
+}
+
+function stepZoomIn() {
+  const current = activeVisibleBars()
+  const next = zoomInBars(current)
+  if (next === current) return
+  zoomBars = next
+  redrawChart()
+}
+
+function stepZoomOut() {
+  const cap = periodCap()
+  const current = activeVisibleBars()
+  const next = zoomOutBars(current, cap)
+  zoomBars = next >= cap ? undefined : next
+  redrawChart()
+}
+
+function resetPeriodZoom() {
+  zoomBars = undefined
+  redrawChart()
+}
+
+zoomInBtn.onclick = stepZoomIn
+zoomOutBtn.onclick = stepZoomOut
+
+function changePeriod(nextPeriod: PeriodKey) {
+  const resolved = resolvePeriodChange(nextPeriod)
+  const sameMinutes = resolved.minutes === barMinutes
+  currentPeriod = resolved.period
+  barMinutes = resolved.minutes
+  zoomBars = undefined
+  barSizeSelect.value = String(barMinutes)
+  pressed('period', currentPeriod)
+  if (sameMinutes && redraw) redrawChart()
+  else selectMarket()
+}
+
+function changeBarSize(nextMinutes: number) {
+  const resolved = resolveBarSizeChange(currentPeriod, nextMinutes)
+  const sameMinutes = resolved.minutes === barMinutes
+  currentPeriod = resolved.period
+  barMinutes = resolved.minutes
+  zoomBars = undefined
+  barSizeSelect.value = String(barMinutes)
+  pressed('period', currentPeriod)
+  if (sameMinutes && redraw) redrawChart()
+  else selectMarket()
+}
+
+function choosePeriod() {
+  const choices: Choice[] = chartPeriods.map(spec => [
+    `${spec.key} · ${spec.name}`,
+    () => changePeriod(spec.key)
+  ])
+  chooseSetting('Time period', currentPeriod, choices)
+}
+
+function chooseBarSize() {
+  const currentLabel = findBarSizeSpec(barMinutes)?.label ?? '15m'
+  const choices: Choice[] = barSizes.map(spec => [
+    `${spec.label} · ${spec.name}`,
+    () => changeBarSize(spec.minutes)
+  ])
+  chooseSetting('Bar size', currentLabel, choices)
 }
 
 function toggleStyle() {
   style = style === 'line' ? 'candles' : 'line'
   pressed('style', style)
   redrawChart()
-}
-
-function changeZoom(count: number) {
-  visibleBars = count
-  zoomSelect.value = String(count)
-  redrawChart()
-}
-
-function chooseZoom() {
-  const choices: Choice[] = zoomLevels.map(([count]) => [count + ' bars', () => changeZoom(count)])
-  chooseSetting('Zoom', visibleBars + ' bars', choices)
 }
 
 function changeIndicator(value: Indicator) {
@@ -342,7 +409,10 @@ function redrawChart() {
 function saveChart() {
   if (!standalone()) return
   try {
-    localStorage.setItem('lastChart', JSON.stringify({ provider: 'stock', market: symbol.value, minutes: intervals[interval], style, visibleBars, indicator }))
+    localStorage.setItem('lastChart', JSON.stringify({
+      provider: 'stock', market: symbol.value, range: currentPeriod, minutes: barMinutes,
+      style, zoomBars, indicator
+    }))
   } catch {}
 }
 
@@ -469,6 +539,9 @@ function showHome() {
 
 function openMenu() {
   const options: Choice[] = []
+  const barLabel = findBarSizeSpec(barMinutes)?.label ?? '15m'
+  const cap = periodCap()
+  const count = activeVisibleBars()
   if (!redraw) options.push(['Retry', selectMarket])
   else if (!graphical()) {
     options.push(['Show chart', () => {
@@ -477,9 +550,15 @@ function openMenu() {
       redrawChart()
     }])
   }
-  options.push(['Interval', chooseInterval])
   if (graphical() && redraw) {
-    options.push(['Zoom', chooseZoom])
+    if (count > minZoomBars) options.push(['Zoom in', stepZoomIn])
+    if (count < cap) {
+      options.push(['Zoom out', stepZoomOut])
+      if (zoomBars !== undefined && count * 2 < cap) options.push([`Full ${currentPeriod}`, resetPeriodZoom])
+    }
+  }
+  options.push(['Time period', choosePeriod], ['Bar size', chooseBarSize])
+  if (graphical() && redraw) {
     options.push(['Indicator', () => {
       const choices: Choice[] = indicators.map(key => [indicatorNames[key], () => changeIndicator(key)])
       chooseSetting('Indicator', indicatorNames[indicator], choices)
@@ -498,8 +577,8 @@ function openMenu() {
       }])
     }
   }
-  const rows: Panel['rows'] = [['Interval', labels[interval]]]
-  if (graphical()) rows.push(['Zoom', visibleBars + ' bars'], ['Indicator', indicatorNames[indicator]])
+  const rows: Panel['rows'] = [['Period', `${currentPeriod} · ${barLabel}`]]
+  if (graphical()) rows.push(['Bars', count < cap ? `${count} / ${cap}` : String(count)], ['Indicator', indicatorNames[indicator]])
   else rows.push(['Hold for Home', ''])
   menu.open({ label: graphical() ? 'Chart' : 'Quote', title: symbol.value, rows }, options, goBack)
 }
@@ -704,18 +783,21 @@ function selectMarket(refreshOnly = false) {
   bell.hidden = false
   alerts.setSymbol(market)
   if (standalone()) lastSymbol = market
-  const period = intervals[interval]
-  const label = labels[interval]
-  const title = market + '  ' + label
+  const barSpec = findBarSizeSpec(barMinutes) ?? barSizes[2]
+  const period = barSpec.minutes
+  const label = barSpec.label
+  const title = `${market}  ${currentPeriod} · ${label}`
   element('heading').textContent = market
-  pressed('interval', String(interval))
+  barSizeSelect.value = String(period)
+  pressed('period', currentPeriod)
   pressed('style', style)
+  syncZoomControls(0)
   const tradingViewExchange = holding?.exchange ? {
     NASDAQ: 'NASDAQ', 'NASDAQ.NMS': 'NASDAQ', NYSE: 'NYSE',
     ARCA: 'AMEX', NYSEARCA: 'AMEX', AMEX: 'AMEX', BATS: 'BATS'
   }[holding.exchange] : undefined
   const pair = tradingViewExchange ? tradingViewExchange + ':' + market : market
-  openChart.href = 'https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(pair) + '&interval=' + (period === 1440 ? 'D' : period)
+  openChart.href = 'https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(pair) + '&interval=' + barSpec.tradingView
   error.textContent = ''
   // Fast responses can go straight to the quote without a loading-page rebuild.
   const loading = message(title, graphical() ? 'Loading chart…' : 'Loading quote…')
@@ -768,6 +850,7 @@ function selectMarket(refreshOnly = false) {
       const result = await stockHistory(market, period, controller.signal)
       if (controller.signal.aborted) return
       const { bars } = result
+      loadedHistoryCount = bars.length
       const average = holdingBasis(holding)
       element('basisToggle').hidden = average === undefined
       saveChart()
@@ -776,15 +859,19 @@ function selectMarket(refreshOnly = false) {
       lastClosePrice = last.close
       const status = 'Fintable · Historical bars · May be delayed'
       redraw = () => {
+        const count = activeVisibleBars(bars.length)
+        const cap = periodCap(bars.length)
+        syncZoomControls(bars.length)
+        const headerPeriod = count < cap ? `${currentPeriod} · ${label} (${count}b)` : `${currentPeriod} · ${label}`
         const basis = basisToggle.checked ? average : undefined
         if (graphical()) {
           render(cachedChartFrame({
-            bars, market, period: label, minutes: period, style, count: visibleBars,
+            bars, market, period: headerPeriod, minutes: period, style, count,
             currency: holding?.currency, indicator, basis
           }), status, true)
         } else {
           const { price, percent, precision } = quote(bars, holding?.currency, period)
-          const study = indicatorData(bars, indicator, visibleBars, precision).label
+          const study = indicatorData(bars, indicator, count, precision).label
           const time = new Date(last.time * 1000).toISOString().slice(5, 16).replace('T', ' ')
           const rows: Panel['rows'] = [
             ['High', last.high.toFixed(precision)], ['Low', last.low.toFixed(precision)],
@@ -793,13 +880,13 @@ function selectMarket(refreshOnly = false) {
           if (basis !== undefined) rows.push(['Average cost', basis.toFixed(precision)])
           if (study) rows.push(['Indicator', study])
           history = { items: [], panel: {
-            label: market + '  ' + label, title: price + '    ' + percent, rows,
+            label: `${market}  ${currentPeriod} · ${label}`, title: price + '    ' + percent, rows,
             footer: time + ' UTC · Historical · Tap for options'
           } }
           render(undefined, status, true, history)
           displayQuote()
         }
-        showPhoneChart(bars, basis)
+        showPhoneChart(bars, count, basis)
         showBar(last)
       }
       redraw()
@@ -819,15 +906,15 @@ function selectMarket(refreshOnly = false) {
       }
     }
   }
-  function showPhoneChart(bars: Candle[], basis?: number) {
+  function showPhoneChart(bars: Candle[], count: number, basis?: number) {
     screen.hidden = true
     element('native').hidden = false
     const { price, percent, change } = quote(bars, holding?.currency, period)
     element('lastPrice').textContent = price
     element('fullSymbol').textContent = market
-    element('change').textContent = percent + ' in ' + label
+    element('change').textContent = `${percent} in ${label} · ${currentPeriod}`
     element('change').className = change < 0 ? 'loss' : change > 0 ? 'gain' : ''
-    phoneChart = plot(element('plot'), bars, label, style, false, visibleBars, indicator, basis)
+    phoneChart = plot(element('plot'), bars, label, style, false, count, indicator, basis, period)
   }
   void load()
 }
@@ -895,15 +982,14 @@ symbol.onchange = () => {
   selected = undefined
   selectMarket()
 }
-for (const group of ['interval', 'style']) {
+for (const group of ['period', 'style']) {
   element(group).querySelectorAll('button').forEach(button => {
     button.onclick = () => {
       if (group === 'style') {
         if (button.value !== style) toggleStyle()
         return
       }
-      interval = Number(button.value)
-      selectMarket()
+      changePeriod(button.value as PeriodKey)
     }
   })
 }
@@ -944,16 +1030,19 @@ function restoreMarket() {
   try {
     const saved = JSON.parse(localStorage.getItem('lastChart') || 'null')
     if (saved?.provider === 'stock' && typeof saved.market === 'string' && /^[A-Z][A-Z0-9.-]{0,11}$/.test(saved.market)) {
-      // Older builds stored an index, with the daily interval at index 5.
       const minutes = saved.minutes ?? [1, 5, 15, 60, undefined, 1440][saved.interval]
-      const index = intervals.indexOf(minutes)
-      if (index < 0) return
-      interval = index
+      if (!intervals.includes(minutes)) return
+      const savedRange = typeof saved.range === 'string' ? findPeriodSpec(saved.range)?.key : undefined
+      const resolved = savedRange
+        ? resolveBarSizeChange(savedRange, minutes)
+        : resolveBarSizeChange('5D', minutes)
+      currentPeriod = resolved.period
+      barMinutes = resolved.minutes
+      barSizeSelect.value = String(barMinutes)
       lastSymbol = saved.market
       style = saved.style === 'line' ? 'line' : 'candles'
-      if ([6, 12, 24, 36, 48].includes(saved.visibleBars)) {
-        visibleBars = saved.visibleBars
-        zoomSelect.value = String(visibleBars)
+      if (typeof saved.zoomBars === 'number' && Number.isFinite(saved.zoomBars) && saved.zoomBars >= minZoomBars) {
+        zoomBars = Math.round(saved.zoomBars)
       }
       if (indicators.includes(saved.indicator)) {
         indicator = saved.indicator

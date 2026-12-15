@@ -163,7 +163,7 @@ const mockScript = String.raw`(() => {
     }
   })
 
-  const minuteCount = { '1min': 1, '5min': 5, '15min': 15, '1hour': 60, '1day': 1440 }
+  const minuteCount = { '1min': 1, '5min': 5, '15min': 15, '1hour': 60, '1day': 1440, '1week': 10080, '1month': 43200 }
   const originalFetch = window.fetch.bind(window)
   window.fetch = async (input, init) => {
     const raw = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input)
@@ -183,12 +183,12 @@ const mockScript = String.raw`(() => {
     const seed = [...symbol].reduce((total, character) => total + character.charCodeAt(0), 0)
     const base = 100 + seed % 90
     const now = Math.floor(Date.now() / 60000) * 60000
-    const bars = Array.from({ length: 120 }, (_, index) => {
+    const bars = Array.from({ length: 320 }, (_, index) => {
       const wave = Math.sin((index + seed) / 7) * 1.8 + Math.cos(index / 13) * 0.7
       const open = base + wave
       const close = open + Math.sin((index + seed) / 5) * 0.45
       return {
-        timestamp: new Date(now - (119 - index) * minutes * 60000).toISOString(),
+        timestamp: new Date(now - (319 - index) * minutes * 60000).toISOString(),
         open: open.toFixed(4),
         high: (Math.max(open, close) + 0.8).toFixed(4),
         low: (Math.min(open, close) - 0.8).toFixed(4),
@@ -476,7 +476,7 @@ try {
   await input('click')
   const firstSymbol = pageTwoSymbols[0]
   const holdingQuote = await waitForScreen(mark, firstSymbol + ' quote', screen =>
-    textJoin(screen).startsWith(firstSymbol + '  15M'))
+    textJoin(screen).startsWith(firstSymbol + '  5D · 15M'))
   const quoteRows = textJoin(holdingQuote)
   for (const row of ['High', 'Low', 'Open', 'Average cost', 'Historical']) {
     if (!quoteRows.includes(row)) throw Error('Holding quote is missing ' + row)
@@ -489,18 +489,18 @@ try {
   await input('down')
   const secondSymbol = pageTwoSymbols[1]
   await waitForScreen(mark, secondSymbol + ' quote after swipe', screen =>
-    textJoin(screen).startsWith(secondSymbol + '  15M'))
+    textJoin(screen).startsWith(secondSymbol + '  5D · 15M'))
   await step('05-holding-next')
   mark = await probeMark()
   await input('up')
   await waitForScreen(mark, firstSymbol + ' quote after swipe back', screen =>
-    textJoin(screen).startsWith(firstSymbol + '  15M'))
+    textJoin(screen).startsWith(firstSymbol + '  5D · 15M'))
 
   // ---- Quote options, then the PNG chart with its average-cost basis line.
   mark = await probeMark()
   await input('click')
   const holdingOptions = await waitForScreen(mark, 'holding quote options', screen =>
-    screen.items.length >= 2 && screen.items[0] === 'Show chart' && screen.items[1] === 'Interval')
+    screen.items.length >= 2 && screen.items[0] === 'Show chart' && screen.items[1] === 'Time period')
   if (!holdingOptions.items.includes('Add favorite')) throw Error('Holding options are missing Add favorite')
   if (!textJoin(holdingOptions).includes('QUOTE') || !textJoin(holdingOptions).includes(firstSymbol)) {
     throw Error('Holding options panel is missing QUOTE/' + firstSymbol)
@@ -515,7 +515,7 @@ try {
   mark = await probeMark()
   await input('double_click')
   const quoteRestored = await waitForScreen(mark, firstSymbol + ' quote after chart Back', screen =>
-    textJoin(screen).startsWith(firstSymbol + '  15M'))
+    textJoin(screen).startsWith(firstSymbol + '  5D · 15M'))
   if (normalizeTime(textJoin(quoteRestored)).startsWith(normalizeTime(textJoin(holdingQuote))) === false) {
     throw Error('Restored quote content diverges from pre-chart quote')
   }
@@ -539,7 +539,7 @@ try {
   mark = await probeMark()
   await input('double_click')
   await waitForScreen(mark, firstSymbol + ' quote after second chart', screen =>
-    textJoin(screen).startsWith(firstSymbol + '  15M'))
+    textJoin(screen).startsWith(firstSymbol + '  5D · 15M'))
   mark = await probeMark()
   await input('double_click')
   const holdings2restored = await waitForScreen(mark, 'Holdings page 2 restoration', screen =>
@@ -587,18 +587,18 @@ try {
   mark = await probeMark()
   await input('click')
   const topMover = moverRows[0].symbol
-  await waitForScreen(mark, topMover + ' mover quote', screen => textJoin(screen).startsWith(topMover + '  15M'))
+  await waitForScreen(mark, topMover + ' mover quote', screen => textJoin(screen).startsWith(topMover + '  5D · 15M'))
   await step('13-mover-quote')
   mark = await probeMark()
   await input('down')
   const runnerUp = moverRows[1].symbol
   await waitForScreen(mark, runnerUp + ' mover quote after swipe', screen =>
-    textJoin(screen).startsWith(runnerUp + '  15M'))
+    textJoin(screen).startsWith(runnerUp + '  5D · 15M'))
   await step('14-mover-next')
   mark = await probeMark()
   await input('up')
   await waitForScreen(mark, topMover + ' mover quote after swipe back', screen =>
-    textJoin(screen).startsWith(topMover + '  15M'))
+    textJoin(screen).startsWith(topMover + '  5D · 15M'))
 
   // ---- Back restores the Movers list content exactly, then Home.
   mark = await probeMark()
@@ -644,11 +644,11 @@ try {
   // ---- Open SPY from Overview, swipe to QQQ, Back restores the list.
   mark = await probeMark()
   await input('click')
-  await waitForScreen(mark, 'SPY quote from Overview', screen => textJoin(screen).startsWith('SPY  15M'))
+  await waitForScreen(mark, 'SPY quote from Overview', screen => textJoin(screen).startsWith('SPY  5D · 15M'))
   await step('19-overview-quote')
   mark = await probeMark()
   await input('down')
-  await waitForScreen(mark, 'QQQ quote after overview swipe', screen => textJoin(screen).startsWith('QQQ  15M'))
+  await waitForScreen(mark, 'QQQ quote after overview swipe', screen => textJoin(screen).startsWith('QQQ  5D · 15M'))
   await step('20-overview-next')
   mark = await probeMark()
   await input('double_click')
@@ -663,11 +663,11 @@ try {
   await input('double_click')
   await waitForScreen(mark, 'Home after Overview', homeScreen)
 
-  // ---- Indicator + Zoom verification on G2 chart via Overview → SPY.
+  // ---- Time period (1Y = 252 bars), Indicator (SMA 20), and G2 Zoom in verification via Overview → SPY.
   mark = await probeMark()
   await scrollList('down', 2)
   await input('click')
-  await waitForScreen(mark, 'Overview for indicator zoom check', screen =>
+  await waitForScreen(mark, 'Overview for period/zoom check', screen =>
     screen.items.length === 4 && screen.items[0].startsWith('SPY'))
   mark = await probeMark()
   await input('click')
@@ -676,38 +676,36 @@ try {
   mark = await probeMark()
   await input('click')
   await waitForScreen(mark, 'SPY quote options', screen =>
-    JSON.stringify(screen.items) === JSON.stringify(['Show chart', 'Interval', 'Add favorite']))
+    JSON.stringify(screen.items) === JSON.stringify(['Show chart', 'Time period', 'Bar size', 'Add favorite']))
   await step('23-spy-quote-options')
   mark = await probeMark()
   await input('click')
-  await waitForScreen(mark, 'SPY chart', screen => screen.images === 4, 15000)
-  const spyChart24 = await stepSettled('24-spy-chart-24', 1000)
+  await waitForScreen(mark, 'SPY 5D chart (130 bars)', screen => screen.images === 4, 15000)
+  const spyChart5D = await stepSettled('24-spy-chart-5d', 1000)
   mark = await probeMark()
   await input('click')
-  await waitForScreen(mark, 'chart options with Indicator', screen =>
-    screen.items.includes('Indicator') && screen.items.includes('Zoom'))
-  await scrollList('down', 2)
+  await waitForScreen(mark, 'chart options with Zoom in & Time period', screen =>
+    screen.items[0] === 'Zoom in' && screen.items.includes('Time period') && screen.items.includes('Indicator'))
+  // Select Indicator (index 3: ['Zoom in', 'Time period', 'Bar size', 'Indicator', 'Show line']) -> SMA 20
+  await scrollList('down', 3)
   await input('click')
   await waitForScreen(mark, 'indicator picker', screen =>
     JSON.stringify(screen.items) === JSON.stringify(['Off', 'SMA 20', 'RSI 14', 'Volume']))
   await scrollList('down', 1)
   mark = await probeMark()
   await input('click')
-  await waitForScreen(mark, 'SPY chart with SMA 20', screen => screen.images === 4, 15000)
-  const spySma24 = await stepSettled('25-spy-sma-24', 1000)
-  if (spySma24.hash === spyChart24.hash) throw Error('Enabling SMA 20 did not change G2 chart framebuffer')
+  await waitForScreen(mark, 'SPY 5D chart with SMA 20', screen => screen.images === 4, 15000)
+  const spySma5D = await stepSettled('25-spy-sma-5d', 1000)
+  if (spySma5D.hash === spyChart5D.hash) throw Error('Enabling SMA 20 did not change G2 chart framebuffer')
+  // Tap Zoom in (index 0) on G2 to verify instant 2x zoom in from 130 -> 65 bars!
   mark = await probeMark()
   await input('click')
-  await waitForScreen(mark, 'chart options for Zoom 48', screen => screen.items.includes('Zoom'))
-  await scrollList('down', 1)
-  await input('click')
-  await waitForScreen(mark, 'zoom picker', screen => screen.items.includes('48 bars'))
-  await scrollList('down', 4)
+  await waitForScreen(mark, 'chart options for Zoom in', screen => screen.items[0] === 'Zoom in')
   mark = await probeMark()
   await input('click')
-  await waitForScreen(mark, 'SPY SMA 20 at 48 bars', screen => screen.images === 4, 15000)
-  const spySma48 = await stepSettled('26-spy-sma-48', 1000)
-  if (spySma48.hash === spySma24.hash) throw Error('Changing zoom to 48 bars with SMA 20 did not update G2 chart')
+  await waitForScreen(mark, 'SPY SMA 20 zoomed in', screen => screen.images === 4, 15000)
+  const spyZoomedIn = await stepSettled('26-spy-sma-zoomed-in', 1000)
+  if (spyZoomedIn.hash === spySma5D.hash) throw Error('Zoom in on G2 did not update chart framebuffer')
   mark = await probeMark()
   await input('double_click')
   await waitForScreen(mark, 'SPY quote after chart back', screen => textJoin(screen).startsWith('SPY  '))
@@ -716,7 +714,7 @@ try {
   await waitForScreen(mark, 'Overview after SPY quote back', screen => screen.items[0]?.startsWith('SPY'))
   mark = await probeMark()
   await input('double_click')
-  await waitForScreen(mark, 'Home after indicator zoom check', homeScreen)
+  await waitForScreen(mark, 'Home after period/zoom check', homeScreen)
 
   // ---- Portfolio stats: Back from Home lands on the paged metrics screen.
   mark = await probeMark()
@@ -787,7 +785,7 @@ try {
   mark = await probeMark()
   await input('click')
   await waitForScreen(mark, 'MSFT quote before hold', screen =>
-    textJoin(screen).startsWith('MSFT  15M') && textJoin(screen).includes('SMA 20'))
+    textJoin(screen).startsWith('MSFT  5D · 15M') && textJoin(screen).includes('SMA 20'))
   await input('long_press')
   await input('long_press_release')
   await waitForScreen(mark, 'Home restoration after hold', homeScreen)

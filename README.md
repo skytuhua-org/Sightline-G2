@@ -1,13 +1,13 @@
 # Sightline for Even G2
 
-Sightline is an open-source Even Hub app that puts US stock quotes, charts and your brokerage portfolio on Even G2 glasses. It runs on your phone inside the Even Realities app and drives the 576 × 288 glasses display over Bluetooth — up to 48 candlesticks drawn with TradingView Lightweight Charts, plus native menus for portfolio stats, holdings, movers and alerts. No TradingView subscription is required.
+Sightline is an open-source Even Hub app that puts US stock quotes, charts and your brokerage portfolio on Even G2 glasses. It runs on your phone inside the Even Realities app and drives the 576 × 288 glasses display over Bluetooth — multi-period candlesticks (up to 390 bars across 1D to 5Y ranges and 1m to 1M bar sizes, with instant zoom in/out) drawn with TradingView Lightweight Charts, plus native menus for portfolio stats, holdings, movers and alerts. No TradingView subscription is required.
 
 Sightline has no accounts, no backend and no analytics. Portfolios come from positions you add yourself, broker CSV/XML exports you import, or an optional read-only IBKR Flex sync. Your portfolio data is never uploaded anywhere; the only outbound traffic is price lookups (stock symbols) to Fintable or Finnhub, Flex tokens to IBKR, optional voice audio to Deepgram when you speak a command, and charts you choose to open on TradingView. See [Privacy and data flow](#privacy-and-data-flow).
 
 ## Features
 
 - **Portfolio on your glasses** — net liquidation, daily/unrealized/realized P&L, cash and margin figures from your imported report, browsable in paged native panels.
-- **Holdings, quotes and charts** — swipe through positions, open a quote, then a candlestick or line chart with 6–48 bars at 1m, 5m, 15m, 1h or 1D intervals.
+- **Holdings, quotes and charts** — swipe through positions, open a quote, then a candlestick or line chart across 1D, 5D, 1M, 3M, 6M, 1Y or 5Y time periods with 1m, 5m, 15m, 1h, 1D, 1W or 1M bar sizes (up to 390 bars, plus zoom in/out on phone and G2).
 - **Search and voice entry** — search hundreds of US stocks and ETFs by ticker or company name, or connect a personal Deepgram key ($200 free starter credit) to search stocks, add favorites and log holdings (stock, share quantity and price) by voice on your phone or G2.
 - **Broker-neutral import** — IBKR Activity Statement CSV and Flex XML, positions CSVs from Fidelity, Schwab and other brokers, activity-history CSVs from eight brokers, and a manual column-mapping fallback. [Full matrix](#import-a-portfolio).
 - **Optional live estimates** — a free personal Finnhub key reprices up to 50 US positions in near real time, clearly labeled as estimates.

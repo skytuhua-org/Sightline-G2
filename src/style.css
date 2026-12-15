@@ -344,10 +344,24 @@ header { min-height: 56px; flex-wrap: wrap; padding-block: 10px 8px }
   color: #ffffff;
   font-weight: 620;
 }
-#interval { flex: 1 }
-#interval button { flex-basis: 0; min-width: 0 }
+#period { flex: 1; flex-wrap: wrap }
+#period button { flex: 1 1 44px; min-width: 44px }
+.chart-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#zoomControls button { width: 44px; min-width: 44px; padding: 4px; font-size: 18px; font-weight: 600 }
+.zoom-badge {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--muted);
+  padding: 0 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 #style { padding-left: 4px; border-left: 1px solid var(--divider) }
-#style button { width: 44px; padding: 4px }
+#style button { width: 44px; min-width: 44px; padding: 4px }
 #bar {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -668,16 +682,20 @@ footer a { color: inherit; text-decoration: underline; text-underline-offset: 3p
   #market label:first-child { grid-column: 1 / -1 }
   #controls { gap: 10px }
   #image { flex-direction: column; align-items: stretch }
-  #chartTools { gap: 4px }
+  #chartTools { gap: 4px; flex-wrap: wrap }
+  #period { flex: 1 1 100% }
+  .chart-actions {
+    width: 100%;
+    justify-content: space-between;
+    border-top: 1px solid var(--divider);
+    padding-top: 4px;
+  }
   #balances strong { font-size: 15.5px }
 }
 @media (max-width: 380px) {
   body { padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right)) }
   #mode button { font-size: 10.5px }
-  #chartTools { flex-wrap: wrap }
-  #interval { flex: 1 1 100% }
-  #style { margin-left: auto; border-left: 0; padding-left: 0; padding-top: 4px }
-  #interval button { padding-inline: 2px; font-size: 12.5px }
+  #period button { padding-inline: 2px; font-size: 12.5px }
   #quote { column-gap: 8px }
 }
 

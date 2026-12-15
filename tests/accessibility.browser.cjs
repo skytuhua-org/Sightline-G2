@@ -115,7 +115,8 @@ async function check() {
       await page.setViewportSize({ width, height: 812 })
       await page.waitForTimeout(50)
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow at ' + width)
-      await assertTargetWidths(page, '#interval button')
+      await assertTargetWidths(page, '#period button')
+      await assertTargetWidths(page, '#zoomControls button')
       await assertTargetWidths(page, '#style button')
     }
 

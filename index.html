@@ -91,14 +91,21 @@
         <div class="caption" id="status" aria-live="polite"></div>
       </div>
       <div id="chartTools" hidden>
-        <div id="interval" class="segmented" role="group" aria-label="Interval"></div>
-        <div id="style" class="segmented" role="group" aria-label="Chart style">
-          <button value="candles" aria-label="Candles" title="Candles">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5V2m0 12v5m10-9V5m0 14v3"/><rect x="4" y="5" width="6" height="9" rx="1"/><rect x="14" y="10" width="6" height="9" rx="1"/></svg>
-          </button>
-          <button value="line" aria-label="Line" title="Line">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 18 7-9 5 5 8-10"/></svg>
-          </button>
+        <div id="period" class="segmented" role="group" aria-label="Time period"></div>
+        <div class="chart-actions">
+          <div id="zoomControls" class="segmented" role="group" aria-label="Chart zoom">
+            <button type="button" id="zoomOut" aria-label="Zoom out" title="Zoom out">−</button>
+            <span id="zoomBadge" class="zoom-badge"></span>
+            <button type="button" id="zoomIn" aria-label="Zoom in" title="Zoom in">+</button>
+          </div>
+          <div id="style" class="segmented" role="group" aria-label="Chart style">
+            <button value="candles" aria-label="Candles" title="Candles">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5V2m0 12v5m10-9V5m0 14v3"/><rect x="4" y="5" width="6" height="9" rx="1"/><rect x="14" y="10" width="6" height="9" rx="1"/></svg>
+            </button>
+            <button value="line" aria-label="Line" title="Line">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 18 7-9 5 5 8-10"/></svg>
+            </button>
+          </div>
         </div>
       </div>
       <dl id="bar" hidden aria-label="Latest candle"></dl>
@@ -199,7 +206,7 @@
         </div>
         <div id="market" hidden>
           <label>Stock<select id="symbol"></select></label>
-          <label>Zoom<select id="zoom"></select></label>
+          <label>Bar size<select id="barSize"></select></label>
           <label>Indicator<select id="indicator"></select></label>
           <label id="basisToggle" hidden><input id="basis" type="checkbox" checked> Average cost</label>
         </div>

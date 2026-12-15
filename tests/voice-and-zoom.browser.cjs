@@ -63,13 +63,13 @@ async function check() {
       const url = new URL(route.request().url())
       if (url.pathname.endsWith('/history')) {
         const symbol = url.pathname.split('/')[4]
-        const bars = Array.from({ length: 100 }, (_, i) => ({
-          timestamp: new Date((now - (99 - i) * 900) * 1000).toISOString(),
-          open: String(100 + i * 0.6),
-          high: String(106 + i * 0.6),
-          low: String(99 + i * 0.6),
-          close: String(101 + i * 0.6 + (i % 4)),
-          volume: String(15000 + i * 750)
+        const bars = Array.from({ length: 420 }, (_, i) => ({
+          timestamp: new Date((now - (419 - i) * 900) * 1000).toISOString(),
+          open: String(100 + i * 0.25),
+          high: String(106 + i * 0.25),
+          low: String(99 + i * 0.25),
+          close: String(101 + i * 0.25 + (i % 4)),
+          volume: String(15000 + i * 350)
         }))
         return route.fulfill({
           json: { data: { currency: 'USD', symbol, timeframe: url.searchParams.get('timeframe'), bars } }
@@ -113,18 +113,35 @@ async function check() {
       })
     }
 
-    // Also switch G2 into graphical chart mode so we verify G2 canvas across zooms simultaneously
+    // Also switch G2 into graphical chart mode so we verify G2 canvas across periods, bar sizes, and zoom steps simultaneously
     await page.evaluate(() => window.EvenAppBridge.handleEvenHubEventChanged({ type: 'textEvent', jsonData: { eventType: 0 } }))
     await page.waitForFunction(() => window.items?.includes('Show chart'))
     await page.evaluate(() => window.EvenAppBridge.handleEvenHubEventChanged({ type: 'listEvent', jsonData: { eventType: 0, currentSelectItemIndex: 0 } }))
     await page.waitForFunction(() => window.g2Tiles >= 4)
 
+    // Verify switching Time Period (1Y -> 252 bars, 6M -> 126 bars, 1D -> 78 bars) AND Zoom In (+) / Zoom Out (-) with indicators!
+    await page.click('#period button[value="1Y"]')
+    await page.waitForFunction(() => document.querySelector('#zoomBadge').textContent === '252 bars')
+    await page.selectOption('#barSize', '1')
+    await page.waitForFunction(() => document.querySelector('#zoomBadge').textContent === '390 bars')
+    await page.click('#period button[value="1Y"]')
+    await page.waitForFunction(() => document.querySelector('#zoomBadge').textContent === '252 bars')
+
     for (const ind of ['sma', 'rsi', 'volume']) {
       await page.selectOption('#indicator', ind)
-      const phoneHashes = new Set()
-      const g2Hashes = new Set()
-      for (const z of ['6', '12', '24', '36', '48']) {
-        await page.selectOption('#zoom', z)
+      // Reset to full 1Y (252 bars) then step Zoom In 4 times (252 -> 126 -> 63 -> 32 -> 16 bars)
+      await page.click('#period button[value="1Y"]')
+      await page.waitForFunction(() => document.querySelector('#zoomBadge').textContent === '252 bars')
+      const phoneHashes = new Set([await phonePlotHash()])
+      const g2Hashes = new Set([await page.evaluate(() => {
+        const c = document.querySelector('#glass')
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
+        let h = 0
+        for (let i = 0; i < d.length; i += 16) h = (h * 31 + d[i]) >>> 0
+        return h
+      })])
+      for (let step = 0; step < 4; step++) {
+        await page.click('#zoomIn')
         await page.waitForTimeout(30)
         phoneHashes.add(await phonePlotHash())
         g2Hashes.add(await page.evaluate(() => {
@@ -135,8 +152,10 @@ async function check() {
           return h
         }))
       }
-      assert.equal(phoneHashes.size, 5, `Phone chart indicator=${ind} must render distinctly across all 5 zoom levels`)
-      assert.equal(g2Hashes.size, 5, `G2 chart indicator=${ind} must render distinctly across all 5 zoom levels`)
+      assert.equal(phoneHashes.size, 5, `Phone chart indicator=${ind} must render distinctly across 252->16 bar zoom steps`)
+      assert.equal(g2Hashes.size, 5, `G2 chart indicator=${ind} must render distinctly across 252->16 bar zoom steps`)
+      await page.click('#zoomOut')
+      assert.match(await page.locator('#zoomBadge').textContent(), /\/ 252 bars/)
     }
 
     // 3. "+ Holding" button from Charts prefills Portfolio Add Position

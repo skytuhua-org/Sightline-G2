@@ -56,8 +56,8 @@ async function check() {
         errors.push('Unexpected request ' + url.hostname + url.pathname)
         return route.abort()
       }
-      const bars = Array.from({ length: 80 }, (_, i) => ({
-        timestamp: new Date(Date.now() - (79 - i) * 900000).toISOString(),
+      const bars = Array.from({ length: 300 }, (_, i) => ({
+        timestamp: new Date(Date.now() - (299 - i) * 900000).toISOString(),
         open: 140, close: 141, high: 142, low: 139
       }))
       return route.fulfill({ json: { data: { currency: 'USD', bars,
@@ -92,7 +92,7 @@ async function check() {
     await choose('SPY')
     await page.waitForFunction(() => window.title.includes('SPY'))
     await send('textEvent', 0)
-    assert.deepEqual(await items(), ['Show chart', 'Interval', 'Add favorite'])
+    assert.deepEqual(await items(), ['Show chart', 'Time period', 'Bar size', 'Add favorite'])
     await choose('Add favorite')
     await back()
     await page.waitForFunction(() => window.items[0]?.startsWith('SPY'))
@@ -113,8 +113,11 @@ async function check() {
     await send('textEvent', 1)
     await page.waitForFunction(() => window.title.includes('SPY'))
     await send('textEvent', 0)
-    await choose('Interval')
-    assert.deepEqual(await items(), ['1 minute', '5 minutes', '15 minutes', '1 hour', '1 day'])
+    await choose('Bar size')
+    assert.deepEqual(await items(), [
+      '1m · 1 minute', '5m · 5 minutes', '15m · 15 minutes', '1h · 1 hour',
+      '1D · 1 day', '1W · 1 week', '1M · 1 month'
+    ])
     await back()
     await back()
     assert.deepEqual(await page.evaluate(() => [window.encodes, window.tiles]), [0, 0])
@@ -124,7 +127,7 @@ async function check() {
     const candleEncodes = await page.evaluate(() => window.encodes)
     assert.equal(candleEncodes, 4)
     await send('textEvent', 0)
-    assert.deepEqual(await items(), ['Interval', 'Zoom', 'Indicator', 'Show line'])
+    assert.deepEqual(await items(), ['Zoom in', 'Time period', 'Bar size', 'Indicator', 'Show line'])
     await choose('Show line')
     await page.waitForFunction(count => window.tiles > count, 4)
     const lineTiles = await page.evaluate(() => window.tiles)
@@ -136,9 +139,11 @@ async function check() {
     assert.equal(await page.evaluate(() => window.encodes), lineEncodes,
       'returning to byte-identical candles must not re-encode chart PNG tiles')
     await send('textEvent', 0)
-    await choose('Zoom')
-    await choose('12 bars')
+    await choose('Zoom in')
     await page.waitForFunction(count => window.tiles > count, lineTiles + 4)
+    await send('textEvent', 0)
+    assert.ok((await items()).includes('Zoom out'), 'Chart menu must offer Zoom out when zoomed in')
+    await choose('Zoom out')
     await back()
     assert.match(await page.evaluate(() => window.title), /SPY/)
     await back()

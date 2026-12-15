@@ -61,7 +61,7 @@ async function check() {
     assert.equal(await page.locator('#open').getAttribute('href'), 'https://www.tradingview.com/chart/?symbol=AAPL&interval=15')
     await fits()
     assert.equal(await page.locator('#providers').count(), 0)
-    assert.deepEqual(await page.locator('#interval button').allTextContents(), ['1m', '5m', '15m', '1h', '1D'])
+    assert.deepEqual(await page.locator('#period button').allTextContents(), ['1D', '5D', '1M', '3M', '6M', '1Y', '5Y'])
     await widths('#lookup button')
     await widths('.segmented button')
     await widths('#favorite, #bell, #expand, #open')

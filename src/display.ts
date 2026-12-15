@@ -68,11 +68,11 @@ export function chartFrame(
 ) {
   const ctx = blank()
   const { price, percent } = quote(data, currency, minutes)
-  ctx.font = 'bold 25px sans-serif'
-  ctx.fillText(market + '  ' + period, 7, 18, 184)
+  ctx.font = 'bold 24px sans-serif'
+  ctx.fillText(market + '  ' + period, 7, 18, 224)
   ctx.font = 'bold 31px sans-serif'
   ctx.textAlign = 'right'
-  ctx.fillText(price, 415, 18, 214)
+  ctx.fillText(price, 420, 18, 190)
   ctx.font = 'bold 24px sans-serif'
   ctx.fillText(percent, 566, 18, 138)
 
@@ -81,7 +81,7 @@ export function chartFrame(
   container.className = 'offscreen-chart'
   document.body.append(container)
   try {
-    const chart = plot(container, data, period, style, true, count, indicator, basis)
+    const chart = plot(container, data, period, style, true, count, indicator, basis, minutes)
     try {
       ctx.drawImage(chart.takeScreenshot(), 0, 36, 576, 252)
     } finally {
@@ -95,10 +95,17 @@ export function chartFrame(
 
 export function plot(
   container: HTMLElement, history: Candle[], period: string, style: string, glasses = false,
-  count = history.length, indicator: Indicator = 'none', basis?: number
+  count = history.length, indicator: Indicator = 'none', basis?: number, minutes = 15
 ) {
-  const { precision } = quote(history)
-  const data = history.slice(-count)
+  const { precision } = quote(history, 'USD', minutes)
+  const visibleSlice = history.slice(-count)
+  const seriesBars = glasses ? visibleSlice : history
+  const spanSeconds = visibleSlice.length > 1
+    ? Number(visibleSlice[visibleSlice.length - 1].time) - Number(visibleSlice[0].time)
+    : 0
+  const showDates = minutes >= 1440 || spanSeconds > 86400
+  const showYearMonth = minutes >= 43200 || spanSeconds > 180 * 86400
+
   const chart = createChart(container, {
     autoSize: !glasses,
     layout: {
@@ -107,35 +114,57 @@ export function plot(
     },
     grid: { vertLines: { visible: false }, horzLines: { color: glasses ? '#363636' : '#eff1f5' } },
     timeScale: {
-      visible: !glasses, borderVisible: false, timeVisible: period !== '1D', secondsVisible: false,
+      visible: !glasses,
+      borderVisible: false,
+      minBarSpacing: 0.5,
+      timeVisible: !showDates,
+      secondsVisible: false,
       lockVisibleTimeRangeOnResize: true,
       tickMarkFormatter: (time: Time) => {
         const iso = new Date(Number(time) * 1000).toISOString()
-        return period === '1D' ? iso.slice(5, 10) : iso.slice(11, 16)
+        if (showYearMonth) return iso.slice(0, 7)
+        return showDates ? iso.slice(5, 10) : iso.slice(11, 16)
       }
     },
     rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: .06, bottom: .06 } },
-    handleScroll: false, handleScale: false
+    handleScroll: !glasses,
+    handleScale: !glasses
   })
   try {
     const priceFormat = { type: 'price' as const, precision, minMove: 10 ** -precision }
-    const up = glasses ? '#fff' : '#0d8a5a'
-    const down = glasses ? '#fff' : '#d12f44'
+    const dense = visibleSlice.length > 70
+    const up = glasses ? '#fff' : '#0b7a4f'
+    const down = glasses ? (dense ? '#787878' : '#fff') : '#d12f44'
     const common = { priceFormat, priceLineVisible: true, priceLineColor: '#8491a6', lastValueVisible: false }
     if (style === 'line') {
-      const series = chart.addSeries(LineSeries, { ...common, color: up, lineWidth: glasses ? 3 : 2 })
-      series.setData(data.map(bar => ({ time: bar.time, value: bar.close })))
+      const series = chart.addSeries(LineSeries, { ...common, color: up, lineWidth: glasses ? (dense ? 2 : 3) : 2 })
+      series.setData(seriesBars.map(bar => ({ time: bar.time, value: bar.close })))
       if (basis !== undefined) addBasis(series, basis, glasses)
     } else {
       const series = chart.addSeries(CandlestickSeries, {
-        ...common, upColor: glasses ? '#000' : up, downColor: down,
-        borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down
+        ...common,
+        borderVisible: !dense,
+        upColor: glasses ? (dense ? '#fff' : '#000') : up,
+        downColor: down,
+        borderUpColor: up,
+        borderDownColor: down,
+        wickUpColor: glasses && dense ? '#dcdcdc' : up,
+        wickDownColor: down
       })
-      series.setData(data)
+      series.setData(seriesBars)
       if (basis !== undefined) addBasis(series, basis, glasses)
     }
-    if (indicator !== 'none') addIndicator(chart, history, count, indicator, priceFormat, glasses)
-    chart.timeScale().fitContent()
+    if (indicator !== 'none') {
+      addIndicator(chart, history, glasses ? count : history.length, indicator, priceFormat, glasses)
+    }
+    if (!glasses && history.length > count) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: history.length - count - 0.5,
+        to: history.length - 0.5
+      })
+    } else {
+      chart.timeScale().fitContent()
+    }
     return chart
   } catch (error) {
     chart.remove()
