@@ -39,23 +39,32 @@ export function wordsToDigits(input: string): string {
     let total = 0
     let current = 0
     let matched = false
+    // The largest value the next word may add: "thirty five" is one number, "thirty five fifty" is not.
+    let room = 100
+    let ambiguous = false
     let j = i
     while (j < words.length) {
       const w = words[j].toLowerCase().replace(/[^a-z]/g, '')
       if (w in smallWords && w !== 'a') {
+        ambiguous ||= smallWords[w] >= room
+        room = 0
         current += smallWords[w]
         matched = true
         j++
       } else if (w in tensWords) {
+        ambiguous ||= tensWords[w] >= room
+        room = 10
         current += tensWords[w]
         matched = true
         j++
       } else if (w === 'hundred' && matched) {
         current = (current || 1) * 100
+        room = 100
         j++
       } else if (w === 'thousand' && matched) {
         total += (current || 1) * 1000
         current = 0
+        room = 100
         j++
       } else if (w === 'and' && matched && j + 1 < words.length && isNumberToken(words[j + 1].toLowerCase().replace(/[^a-z]/g, ''))) {
         j++
@@ -66,6 +75,10 @@ export function wordsToDigits(input: string): string {
     if (!matched) {
       out.push(words[i] + (seps[i] ?? ''))
       i++
+      continue
+    }
+    if (ambiguous) {
+      for (; i < j; i++) out.push(words[i] + (seps[i] ?? ''))
       continue
     }
     let valueStr = String(total + current)
@@ -123,7 +136,8 @@ function extractFallbackSymbol(text: string): { symbol?: string, rest: string } 
 }
 
 export function parseVoiceHolding(transcript: string): VoiceHoldingDraft {
-  const raw = transcript.trim()
+  // Drop thousands separators before the text is split into words.
+  const raw = transcript.trim().replace(/(\d),(?=\d{3}(?!\d))/g, '$1')
   if (!raw || hasCryptoTerm(raw)) return { symbol: undefined, quantity: undefined, price: undefined }
 
   const span = matchMarketSpan(raw)
@@ -136,6 +150,8 @@ export function parseVoiceHolding(transcript: string): VoiceHoldingDraft {
   }
 
   const digitized = wordsToDigits(remainder.replaceAll(',', ''))
+    .replace(/(\$\d+|\d+ dollars?)(?: and)? (\d{1,2}) cents?\b/gi, (_, dollars, cents) => dollars.replace(/ dollars?/i, '') + '.' + cents.padStart(2, '0'))
+    .replace(/\b(\d{1,2}) cents?\b/gi, (_, cents) => '0.' + cents.padStart(2, '0'))
   let quantity: number | undefined
   let price: number | undefined
   const consumed = new Set<number>()
@@ -312,6 +328,7 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
   }
 
   let opened = false
+  let ending = false
   const finals: string[] = []
   let latestInterim = ''
   let finishPromise: Promise<string> | undefined
@@ -338,9 +355,13 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
       return
     }
     opened = true
-    while (pendingChunks.length && socket?.readyState === 1) {
-      socket.send(pendingChunks.shift()!)
-    }
+    flushAudio()
+  }
+
+  function flushAudio() {
+    if (socket?.readyState !== 1) return
+    while (pendingChunks.length) socket.send(pendingChunks.shift()!)
+    if (ending) socket.send(JSON.stringify({ type: 'CloseStream' }))
   }
 
   socket.onmessage = event => {
@@ -394,10 +415,9 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
           socket?.close()
           throw Error('No audio captured. Speak clearly and try again.')
         }
-        if (socket?.readyState === 1) {
-          while (pendingChunks.length) socket.send(pendingChunks.shift()!)
-          socket.send(JSON.stringify({ type: 'CloseStream' }))
-        }
+        // A socket that is still connecting flushes and ends the stream when it opens.
+        ending = true
+        flushAudio()
         let timeoutId: ReturnType<typeof setTimeout> | undefined
         try {
           await Promise.race([

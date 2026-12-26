@@ -54,10 +54,12 @@ async function test() {
     await page.evaluate(() => window.EvenAppBridge.handleEvenHubEventChanged({
       type: 'listEvent', jsonData: { eventType: 3, currentSelectItemIndex: 0 }
     }))
-    await page.waitForFunction(() => window.g2Title.includes('SIGHTLINE'))
-    await page.evaluate(() => window.EvenAppBridge.handleEvenHubEventChanged({
-      type: 'listEvent', jsonData: { eventType: 0, currentSelectItemIndex: 0 }
-    }))
+    // The system exit dialog sends ENTER when it opens and EXIT when it is declined.
+    for (const eventType of [4, 5]) {
+      await page.evaluate(eventType => window.EvenAppBridge.handleEvenHubEventChanged({
+        type: 'sysEvent', jsonData: { eventType }
+      }), eventType)
+    }
     await page.waitForSelector('#positions .position')
     assert.match(await page.textContent('#portfolioNote'), /IBKR Flex snapshot/)
     assert.match(await page.textContent('#portfolioNote'), /2026-12-11/)

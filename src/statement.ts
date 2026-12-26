@@ -45,7 +45,7 @@ export interface Portfolio {
 const usListings = new Set(['NYSE', 'NASDAQ', 'ARCA', 'AMEX', 'BATS', 'NYSEARCA', 'IEX', 'ISLAND', 'NASDAQ.NMS'])
 
 export function chartSymbol(symbol: string) {
-  return symbol === 'BRK B' ? 'BRK.B' : symbol
+  return symbol.replace(/^([A-Z]+) ([A-Z])$/, '$1.$2')
 }
 
 export function hasUSChart(row: Holding) {

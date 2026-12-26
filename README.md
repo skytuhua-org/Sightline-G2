@@ -58,7 +58,7 @@ Even Hub simulator captures use sample data.
 
 Double tap retraces the screens you actually opened. For example, from **Favorites → MSFT → Show chart**, changing zoom and swiping to another stock keeps you in the chart; double tap once for that stock's quote and again for Favorites. If a picker is open, double tap cancels it; applying a setting closes the picker and options together.
 
-Sightline opens directly on **Home**, displaying your portfolio summary alongside Holdings, Movers, Favorites, Overview and **Exit…** (plus Voice search and Add holding when a Deepgram key is active). Double tapping on Home opens the exit prompt with **Cancel** selected first — only **Confirm exit** closes Sightline. Opening a quote from Holdings, Movers, Favorites or Overview remembers the exact list page you left, and if you remove the last favorite, Back skips the empty list.
+Sightline opens directly on **Home**, displaying your portfolio summary alongside Holdings, Movers, Favorites, Overview and **Exit…** (plus Voice search and Add holding when a Deepgram key is active). Double tapping on Home, or choosing **Exit…**, opens Even's system exit dialog. Declining it returns you to Home. Opening a quote from Holdings, Movers, Favorites or Overview remembers the exact list page you left, and if you remove the last favorite, Back skips the empty list.
 
 To compare positions, open **Holdings**, tap a symbol and swipe through the other supported holdings. **Movers**, **Favorites** and **Overview** each keep their own browsing order. Tap or double tap to dismiss a price alert.
 

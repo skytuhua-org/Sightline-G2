@@ -264,7 +264,29 @@ test('foreground and reconnect redraw the current menu without sending navigatio
   assert.deepEqual(images, [])
 })
 
-test('backgrounded glasses ignore stray input until foreground enter re-enables it', async t => {
+test('declining the system exit dialog keeps every gesture working', async t => {
+  // On hardware the exit dialog sends FOREGROUND_ENTER when it opens and FOREGROUND_EXIT when it closes.
+  const { host, actions, layouts } = setup(t)
+  const realNow = Date.now
+  let now = 1_000_000
+  Date.now = () => now
+  t.after(() => { Date.now = realNow })
+  await flushGlasses()
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    now += 1000
+    host.emit({ sysEvent: { eventType: Event.DOUBLE_CLICK_EVENT } })
+    assert.equal(actions.filter(action => action === 'back').length, attempt)
+    host.emit({ sysEvent: { eventType: Event.FOREGROUND_ENTER_EVENT } })
+    host.emit({ sysEvent: { eventType: Event.FOREGROUND_EXIT_EVENT } })
+    const layoutCount = layouts.length
+    await flushGlasses()
+    assert.ok(layouts.length > layoutCount, 'closing the dialog must redraw the current page')
+  }
+  host.emit({ sysEvent: { eventType: Event.CLICK_EVENT } })
+  assert.equal(actions.at(-1), 'tap')
+})
+
+test('exited glasses ignore stray input until foreground enter re-enables it', async t => {
   const { host, actions, layouts } = setup(t)
   await flushGlasses()
   const strayEvents = [
@@ -279,7 +301,7 @@ test('backgrounded glasses ignore stray input until foreground enter re-enables 
     { listEvent: { eventType: Event.LONG_PRESS_EVENT } }
   ]
 
-  for (const exitType of [Event.FOREGROUND_EXIT_EVENT, Event.SYSTEM_EXIT_EVENT, Event.ABNORMAL_EXIT_EVENT]) {
+  for (const exitType of [Event.SYSTEM_EXIT_EVENT, Event.ABNORMAL_EXIT_EVENT]) {
     host.emit({ sysEvent: { eventType: Event.FOREGROUND_ENTER_EVENT } })
     await flushGlasses()
     host.emit({ sysEvent: { eventType: exitType } })
@@ -310,7 +332,7 @@ test('backgrounded glasses ignore stray input until foreground enter re-enables 
 test('a lifecycle event bundled with stale list input wins before dispatch', async t => {
   const { host, actions } = setup(t)
   await flushGlasses()
-  host.emit({ sysEvent: { eventType: Event.FOREGROUND_EXIT_EVENT } })
+  host.emit({ sysEvent: { eventType: Event.SYSTEM_EXIT_EVENT } })
   assert.equal(actions.at(-1), 'cancel')
   const afterExit = actions.length
 
@@ -328,7 +350,7 @@ test('a lifecycle event bundled with stale list input wins before dispatch', asy
 test('a lifecycle text event is not hidden by a bundled non-lifecycle system event', async t => {
   const { host, actions } = setup(t)
   await flushGlasses()
-  host.emit({ sysEvent: { eventType: Event.FOREGROUND_EXIT_EVENT } })
+  host.emit({ sysEvent: { eventType: Event.SYSTEM_EXIT_EVENT } })
   assert.equal(actions.at(-1), 'cancel')
 
   host.emit({

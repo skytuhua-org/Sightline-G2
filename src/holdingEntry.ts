@@ -77,17 +77,19 @@ export function upsertHolding(
   let nextHoldings: Holding[]
   if (existingIndex >= 0) {
     const prior = current.holdings[existingIndex]
-    previousValue = prior.value ?? round6(prior.quantity * (prior.price ?? price))
+    // A purchase price is not a market price. Only a manual portfolio has nothing better to value by.
+    const mark = current.source?.broker === 'manual' ? price : prior.price ?? price
+    previousValue = prior.value ?? round6(prior.quantity * mark)
     const mergedQuantity = round6(prior.quantity + quantity)
     const mergedAverage = prior.average !== null
       ? round6((prior.quantity * prior.average + quantity * price) / mergedQuantity)
-      : price
-    const mergedValue = round6(mergedQuantity * price)
-    const mergedUnrealized = round6((price - mergedAverage) * mergedQuantity)
+      : null
+    const mergedValue = round6(mergedQuantity * mark)
+    const mergedUnrealized = mergedAverage !== null ? round6((mark - mergedAverage) * mergedQuantity) : null
     const merged: Holding = {
       ...prior,
       name: prior.name && prior.name !== prior.symbol ? prior.name : entryName,
-      price,
+      price: mark,
       quantity: mergedQuantity,
       average: mergedAverage,
       value: mergedValue,
@@ -158,7 +160,7 @@ export function upsertHolding(
 }
 
 export function removeHolding(current: Portfolio, rawSymbol: string): Portfolio | undefined {
-  const symbol = normalizeTicker(rawSymbol)
+  const symbol = normalizeTicker(chartSymbol(rawSymbol))
   if (!symbol) return current
   const normalizedKey = chartSymbol(symbol)
   const removed = current.holdings.find(row => chartSymbol(row.symbol) === normalizedKey)

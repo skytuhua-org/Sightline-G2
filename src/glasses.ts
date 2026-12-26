@@ -284,15 +284,15 @@ export function glasses(
         type === Event.FOREGROUND_ENTER_EVENT || type === Event.FOREGROUND_EXIT_EVENT ||
         type === Event.SYSTEM_EXIT_EVENT || type === Event.ABNORMAL_EXIT_EVENT
       )
-      if (lifecycleType === Event.FOREGROUND_ENTER_EVENT) {
-        active = true
-        rebuild = created
-        refresh()
-        return
-      }
+      // Even's exit dialog and contextual menu send ENTER when they open and EXIT when they
+      // close, with this page still mounted. Only the exit events mean input has stopped.
       if (lifecycleType !== undefined) {
-        active = false
-        gesture('cancel')
+        active = lifecycleType === Event.FOREGROUND_ENTER_EVENT || lifecycleType === Event.FOREGROUND_EXIT_EVENT
+        if (lifecycleType !== Event.FOREGROUND_ENTER_EVENT) gesture('cancel')
+        if (active) {
+          rebuild = created
+          refresh()
+        }
         return
       }
       if (!active) return

@@ -42,12 +42,9 @@ module.exports = async function checkBackPaths({ page, items, choose, back, send
 
   await seed(2)
   await back()
-  assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
   await foreground()
-  await back()
   await home()
   await back()
-  await choose('Cancel')
   await home()
   await choose('Holdings')
   await heading('HOLDINGS')
@@ -61,7 +58,7 @@ module.exports = async function checkBackPaths({ page, items, choose, back, send
   await foreground()
   await back()
   await home()
-  assert.deepEqual(await page.evaluate(() => [window.encodes, window.tiles, window.exits]), [0, 0, []])
+  assert.deepEqual(await page.evaluate(() => [window.encodes, window.tiles, window.exits]), [0, 0, [1, 1]])
 
   for (const [source, first, second] of [
     ['Favorites', 'MSFT', 'AMD'], ['Holdings', 'MSFT', 'AMD'], ['Movers', 'MSFT', 'AMD'],

@@ -31,6 +31,30 @@ test('parseVoiceHolding extracts stock, quantity, and price from natural spoken 
   assert.deepEqual(parseVoiceHolding('15 shares at 82.40'), {
     symbol: undefined, quantity: 15, price: 82.4
   })
+  assert.deepEqual(parseVoiceHolding('Add 1,500 shares of NVDA at 1,250.50'), {
+    symbol: 'NVDA', quantity: 1500, price: 1250.5
+  })
+  assert.deepEqual(parseVoiceHolding('Buy 1,000,000 Ford at $12'), {
+    symbol: 'F', quantity: 1000000, price: 12
+  })
+  assert.deepEqual(parseVoiceHolding('Apple, 10, 135.50'), {
+    symbol: 'AAPL', quantity: 10, price: 135.5
+  })
+  assert.deepEqual(parseVoiceHolding('ten shares of Palantir at 135 dollars and 5 cents'), {
+    symbol: 'PLTR', quantity: 10, price: 135.05
+  })
+  assert.deepEqual(parseVoiceHolding('10 Palantir at $135 and fifty cents'), {
+    symbol: 'PLTR', quantity: 10, price: 135.5
+  })
+  assert.deepEqual(parseVoiceHolding('add 10 shares of Palantir for 50 cents'), {
+    symbol: 'PLTR', quantity: 10, price: 0.5
+  })
+  // "One thirty five fifty" could mean several prices, so ask instead of summing it to 86.
+  assert.deepEqual(parseVoiceHolding('ten shares of Apple at one thirty five fifty'), {
+    symbol: 'AAPL', quantity: 10, price: undefined
+  })
+  assert.equal(parseSpokenNumber('one hundred and thirty five'), 135)
+  assert.equal(parseSpokenNumber('two thousand five hundred twelve'), 2512)
   assert.equal(parseSpokenNumber('twenty five point five'), 25.5)
   assert.equal(parseSpokenNumber('$185.40'), 185.4)
 })
@@ -115,4 +139,39 @@ test('Deepgram WebSocket streams G2 linear16 PCM with subprotocol token auth and
   assert.equal(voiceEnabled(), false)
   assert.match(deepgramListenUrl(false), /model=nova-3/)
   assert.doesNotMatch(deepgramListenUrl(false), /encoding=linear16/)
+})
+
+test('finishing before the Deepgram socket opens still sends the audio and closes the stream', async t => {
+  let socket
+  const prevWS = globalThis.WebSocket
+  globalThis.WebSocket = class {
+    readyState = 0
+    sent = []
+    constructor() { socket = this }
+    send(payload) {
+      this.sent.push(payload)
+      if (typeof payload !== 'string') return
+      this.onmessage({ data: JSON.stringify({ is_final: true, channel: { alternatives: [{ transcript: 'Palantir' }] } }) })
+      this.readyState = 3
+      this.onclose({ code: 1000 })
+    }
+    close() { this.readyState = 3 }
+  }
+  t.after(() => {
+    globalThis.WebSocket = prevWS
+    setVoiceKey('')
+  })
+  setVoiceKey('key')
+  let listener
+  const session = await startVoiceCapture({
+    source: 'glasses',
+    bridge: { audioControl: async () => true, onEvenHubEvent(cb) { listener = cb; return () => {} } }
+  })
+  listener({ audioEvent: { audioPcm: new Uint8Array([1, 2]) } })
+  const transcript = session.finish()
+  await new Promise(resolve => setTimeout(resolve, 5))
+  socket.readyState = 1
+  socket.onopen()
+  assert.equal(await transcript, 'Palantir')
+  assert.deepEqual(socket.sent, [new Uint8Array([1, 2]), JSON.stringify({ type: 'CloseStream' })])
 })

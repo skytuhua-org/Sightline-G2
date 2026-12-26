@@ -717,18 +717,6 @@ try {
   await input('double_click')
   await waitForScreen(mark, 'Home after period/zoom check', homeScreen)
 
-  // ---- Back at Home asks for exit confirmation directly (no redundant standalone portfolio screen); Back again restores Home.
-  mark = await probeMark()
-  await input('double_click')
-  const exitFromHome = await waitForScreen(mark, 'exit confirmation from Home double tap', screen =>
-    JSON.stringify(screen.items) === JSON.stringify(['Cancel', 'Confirm exit']))
-  if (!textJoin(exitFromHome).includes('Exit app?')) throw Error('Exit confirmation is missing its prompt')
-  await step('27-exit-from-home')
-  mark = await probeMark()
-  await input('double_click')
-  await waitForScreen(mark, 'Home restoration after exit cancel', homeScreen)
-  await step('28-home-after-exit-back')
-
   // ---- Hold is a Home shortcut from deep inside a quote.
   mark = await probeMark()
   await input('click')
@@ -744,30 +732,14 @@ try {
   const heldHome = await step('33-home-after-hold')
   if (heldHome.hash !== homeShot.hash) throw Error('Home framebuffer changed after hold restoration')
 
-  // ---- Exit cancellation: double-tap Cancel path and explicit Cancel row.
-  mark = await probeMark()
-  await scrollList('down', 6)
-  await input('click')
-  const exit1 = await waitForScreen(mark, 'exit confirmation', screen =>
-    JSON.stringify(screen.items) === JSON.stringify(['Cancel', 'Confirm exit']))
-  if (!textJoin(exit1).includes('Exit app?')) throw Error('Exit confirmation is missing its prompt')
-  await step('34-exit-confirmation')
+  // ---- Double tap at Home hands over to the system exit dialog. The simulator has no dialog and
+  // closes the page at once, so this must stay the last step. glasses.test.mjs covers declining it.
   mark = await probeMark()
   await input('double_click')
-  await waitForScreen(mark, 'exit cancellation via double tap', homeScreen)
-  const cancelledHome = await step('35-home-after-exit-cancel')
-  if (cancelledHome.hash !== homeShot.hash) throw Error('Home framebuffer changed after exit cancellation')
-
-  mark = await probeMark()
-  await scrollList('down', 6)
-  await input('click')
-  await waitForScreen(mark, 'exit confirmation again', screen =>
-    JSON.stringify(screen.items) === JSON.stringify(['Cancel', 'Confirm exit']))
-  mark = await probeMark()
-  await input('click')
-  await waitForScreen(mark, 'Home after Cancel row', homeScreen)
-  const cancelledRowHome = await step('36-home-after-cancel-row')
-  if (cancelledRowHome.hash !== homeShot.hash) throw Error('Home framebuffer changed after Cancel row')
+  await waitFor(async () => {
+    await collectProbes()
+    return probeLines.slice(mark).some(line => line.includes('"m":"shutDownPageContainer"'))
+  }, 'system exit request from Home')
 
   await expectConsoleClean()
   console.log('Simulator seeded-portfolio paths passed: Home, Holdings paging, holding quotes/chart,')

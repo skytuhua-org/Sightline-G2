@@ -77,13 +77,22 @@ async function check() {
       await page.waitForTimeout(320) // G2 can emit the same double tap through two channels.
       await send((await items()).length ? 'listEvent' : 'textEvent', 3)
     }
+    // Even draws the exit dialog, so Home stays put. Declining it sends ENTER on open and EXIT on close.
+    async function declineExit(open, exits) {
+      const before = await items()
+      await open()
+      assert.deepEqual(await page.evaluate(() => window.exits), Array(exits).fill(1))
+      await send('sysEvent', 4)
+      await send('sysEvent', 5)
+      assert.deepEqual(await items(), before)
+    }
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
     await page.waitForFunction(() => window.items?.length)
     assert.deepEqual(await items(), ['Overview', 'Exit…'])
-    await back()
-    assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
-    await choose('Cancel')
-    assert.deepEqual(await items(), ['Overview', 'Exit…'])
+    await declineExit(back, 1)
+    await declineExit(back, 2)
+    await declineExit(() => choose('Exit'), 3)
+    await declineExit(back, 4)
     await choose('Overview')
     await page.waitForFunction(() => window.items[0]?.startsWith('SPY'))
     await choose('SPY')
@@ -149,12 +158,8 @@ async function check() {
     await choose('Favorites')
     await send('listEvent', 9)
     assert.deepEqual(await items(), ['Favorites', 'Overview', 'Exit…'])
-    await choose('Exit')
-    assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
-    await choose('Cancel')
-    await choose('Exit')
-    await back()
-    assert.deepEqual(await page.evaluate(() => window.exits), [])
+    await declineExit(() => choose('Exit'), 5)
+    await declineExit(back, 6)
 
     await page.evaluate(() => {
       const holdings = ['MSFT', 'AMD'].map(symbol => ({
@@ -201,10 +206,7 @@ async function check() {
     await page.waitForFunction(() => window.items?.length)
     assert.deepEqual(await items(), home)
 
-    await back()
-    assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
-    await back()
-    assert.deepEqual(await items(), home)
+    await declineExit(back, 1)
     await choose('Holdings')
     await choose('MSFT')
     await page.waitForFunction(() => window.title.includes('MSFT'))
@@ -226,18 +228,12 @@ async function check() {
     await page.waitForFunction(() => window.title.includes('SPY'))
     await send('textEvent', 9)
     assert.deepEqual(await items(), home)
-    await back()
-    assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
-    await back()
-    assert.deepEqual(await items(), home)
-    await choose('Exit')
-    assert.deepEqual(await items(), ['Cancel', 'Confirm exit'])
-    assert.deepEqual(await page.evaluate(() => [window.encodes, window.tiles, window.exits]), [0, 0, []])
-    await choose('Confirm exit')
-    assert.deepEqual(await page.evaluate(() => window.exits), [0])
+    await declineExit(back, 2)
+    await declineExit(() => choose('Exit'), 3)
+    assert.deepEqual(await page.evaluate(() => [window.encodes, window.tiles]), [0, 0])
     await require('./back-paths.cjs')({ page, items, choose, back, send })
     assert.deepEqual(errors, [])
-    console.log('G2 list returns, legacy data, stock-only charts, native navigation and confirmed exit passed.')
+    console.log('G2 list returns, legacy data, stock-only charts, native navigation and declined exit dialogs passed.')
   } finally { await browser.close() }
 }
 check().catch(error => { console.error(error); process.exitCode = 1 })
