@@ -137,3 +137,29 @@ test('share classes can be added and removed in any typed form', () => {
   assert.equal(portfolio.holdings[0].symbol, 'BF.B')
   assert.equal(removeHolding(portfolio, ' bf b '), undefined)
 })
+
+test('portfolio totals move only by what an added or removed position is known to be worth', () => {
+  const row = {
+    symbol: 'NVDA', name: 'NVIDIA', currency: 'USD', assetClass: 'STK', exchange: 'NASDAQ',
+    quantity: 100, price: 200, value: 20000, average: 50, unrealized: null, realized: null
+  }
+  const other = { ...row, symbol: 'AMD', average: null }
+  const base = {
+    source: { broker: 'fidelity', label: 'Fidelity', kind: 'positions' }, currency: 'USD', period: '2026-12-24',
+    holdings: [row, other], net: 40000, daily: null, unrealized: 15000, realized: null, cash: null,
+    buyingPower: null, available: null, excess: null, margin: null
+  }
+  assert.equal(upsertHolding(base, { symbol: 'NVDA', quantity: 1, price: 100 }).unrealized, 15100)
+
+  const known = { ...base, unrealized: 15200, holdings: [{ ...row, unrealized: 15000 }, { ...other, unrealized: 200 }] }
+  assert.equal(removeHolding(known, 'NVDA').unrealized, 200)
+  assert.equal(removeHolding(base, 'NVDA').unrealized, null)
+
+  const mapped = {
+    ...base, source: { broker: 'manual', label: 'Manually mapped positions', kind: 'positions' },
+    holdings: [{ ...row, value: null }], net: 20000
+  }
+  const added = upsertHolding(mapped, { symbol: 'AAPL', quantity: 1, price: 100 })
+  assert.equal(added.net, 20100)
+  assert.equal(removeHolding(added, 'AAPL').net, 20000)
+})

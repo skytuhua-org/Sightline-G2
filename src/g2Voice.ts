@@ -2,7 +2,7 @@ import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import type { Choice, Panel } from './menu.ts'
 import { findMarket } from './search.ts'
 import { fetchStockQuote, lookupStockEntry, normalizeTicker } from './stocks.ts'
-import { parseVoiceHolding, startVoiceCapture, stopVoice, type VoiceHoldingDraft } from './voice.ts'
+import { mentionsQuantity, parseVoiceHolding, startVoiceCapture, stopVoice, type VoiceHoldingDraft } from './voice.ts'
 
 export interface G2VoiceDeps {
   getBridge: () => EvenAppBridge | undefined
@@ -45,7 +45,7 @@ export function createG2VoiceFlows(deps: G2VoiceDeps) {
     else stopVoice()
   }
 
-  async function listenWithMenu(label: string, promptRow: string, onTranscript: (text: string) => Promise<void>) {
+  async function listenWithMenu(label: string, promptRow: string, onTranscript: (text: string, cancelled: () => boolean) => Promise<void>) {
     stop()
     listening = true
     const id = run
@@ -63,10 +63,10 @@ export function createG2VoiceFlows(deps: G2VoiceDeps) {
       )
       try {
         const transcript = await promise
-        await onTranscript(transcript)
+        if (id === run) await onTranscript(transcript, () => id !== run)
       } catch (error) {
+        if (id !== run) return
         const detail = error instanceof Error ? error.message : 'Voice recognition failed.'
-        if (/cancelled/i.test(detail)) return
         deps.openMenu(
           { label, title: 'Try again', rows: [[detail.slice(0, 44), '']] },
           [['Speak again', () => void listenWithMenu(label, promptRow, onTranscript)], ['Cancel', cancelAndBack]],
@@ -81,7 +81,6 @@ export function createG2VoiceFlows(deps: G2VoiceDeps) {
         source: bridge ? 'glasses' : 'phone',
         onAutoFinish: promise => void handleResult(promise)
       })
-      if (id !== run) return capture.cancel()
       deps.openMenu(
         { label, title: 'Listening…', rows: [[promptRow, ''], ['Tap Done when finished', '']] },
         [
@@ -103,16 +102,16 @@ export function createG2VoiceFlows(deps: G2VoiceDeps) {
   }
 
   function startVoiceSearch() {
-    void listenWithMenu('Voice search', 'Say a US stock or ETF', async transcript => {
+    void listenWithMenu('Voice search', 'Say a US stock or ETF', async (transcript, cancelled) => {
       const { symbol } = await resolveSpokenSymbol(transcript)
-      deps.onSelectSymbol(symbol)
+      if (!cancelled()) deps.onSelectSymbol(symbol)
     })
   }
 
   function startVoiceFavorite() {
-    void listenWithMenu('Add favorite', 'Say a US stock or ETF', async transcript => {
+    void listenWithMenu('Add favorite', 'Say a US stock or ETF', async (transcript, cancelled) => {
       const { symbol } = await resolveSpokenSymbol(transcript)
-      deps.onAddFavorite(symbol)
+      if (!cancelled()) deps.onAddFavorite(symbol)
     })
   }
 
@@ -125,7 +124,7 @@ export function createG2VoiceFlows(deps: G2VoiceDeps) {
           ? `${seed.symbol} · Say share count`
           : `${seed.symbol} · Say share price`
 
-    void listenWithMenu('Add holding', promptRow, async transcript => {
+    void listenWithMenu('Add holding', promptRow, async (transcript, cancelled) => {
       const parsed = parseVoiceHolding(transcript)
       let symbol = parsed.symbol ?? seed.symbol
       let name: string | undefined
@@ -137,8 +136,11 @@ export function createG2VoiceFlows(deps: G2VoiceDeps) {
           symbol = verified.symbol
         }
       }
+      if (cancelled()) return
       const quantity = seed.quantity ?? parsed.quantity
-      const price = seed.price ?? parsed.price
+      // With only the price missing, a bare number is the price.
+      const price = seed.price ?? parsed.price ??
+        (seed.quantity !== undefined && !mentionsQuantity(transcript) ? parsed.quantity : undefined)
 
       if (!symbol || quantity === undefined || price === undefined) {
         startVoiceHolding({ symbol, quantity, price })

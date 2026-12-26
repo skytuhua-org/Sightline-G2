@@ -4,7 +4,7 @@ import type { HoldingInput } from './holdingEntry.ts'
 import { findMarket } from './search.ts'
 import { fetchStockQuote, lookupStockEntry, normalizeTicker } from './stocks.ts'
 import {
-  parseSpokenNumber, parseVoiceHolding, setVoiceKey,
+  mentionsQuantity, parseSpokenNumber, parseVoiceHolding, setVoiceKey,
   startVoiceCapture, stopVoice, voiceEnabled, type VoiceCaptureSession
 } from './voice.ts'
 
@@ -156,7 +156,7 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
       priceInput!.value = String(parsed.price)
     } else if (parsed.price !== undefined && !parsed.symbol && hadQty && !hadPrice) {
       priceInput!.value = String(parsed.price)
-    } else if (parsed.quantity !== undefined && !parsed.symbol && hadQty && !hadPrice) {
+    } else if (parsed.quantity !== undefined && !parsed.symbol && hadQty && !hadPrice && !mentionsQuantity(transcript)) {
       // Single bare number spoken when only price was still missing -> fill price!
       priceInput!.value = String(parsed.quantity)
     } else {

@@ -17,6 +17,12 @@ function round6(value: number) {
   return Math.round(value * 1_000_000) / 1_000_000
 }
 
+// Undefined when a value is unknown, so the caller adjusts the reported total instead.
+function totalValue(holdings: Holding[], cash: number | null) {
+  if (holdings.some(row => row.value === null)) return undefined
+  return round6(holdings.reduce((sum, row) => sum + row.value!, cash ?? 0))
+}
+
 function totalUnrealized(holdings: Holding[]) {
   if (holdings.some(row => row.unrealized === null)) return null
   return round6(holdings.reduce((sum, row) => sum + row.unrealized!, 0))
@@ -97,7 +103,7 @@ export function upsertHolding(
       ? round6((mark - mergedAverage) * mergedQuantity) : null
     if (mark !== null) {
       addedValue = round6(mergedValue! - (prior.value ?? prior.quantity * mark))
-      if (mergedUnrealized !== null) addedUnrealized = round6(mergedUnrealized - (prior.unrealized ?? 0))
+      addedUnrealized = round6(quantity * (mark - price))
     }
     const merged: Holding = {
       ...prior,
@@ -139,9 +145,8 @@ export function upsertHolding(
         ...(current.source?.estimated !== undefined ? { estimated: current.source.estimated } : {})
       }
 
-  const net = isManual
-    ? round6(nextHoldings.reduce((sum, row) => sum + (row.value ?? 0), 0) + (current.cash ?? 0))
-    : (current.currency === 'USD' && current.net !== null ? round6(current.net + addedValue) : current.net)
+  const net = (isManual ? totalValue(nextHoldings, current.cash) : undefined)
+    ?? (current.currency === 'USD' && current.net !== null ? round6(current.net + addedValue) : current.net)
 
   const unrealized = isManual
     ? totalUnrealized(nextHoldings)
@@ -178,12 +183,13 @@ export function removeHolding(current: Portfolio, rawSymbol: string): Portfolio 
 
   const isManual = current.source?.broker === 'manual'
   const removedValue = removed?.value ?? 0
-  const net = isManual
-    ? round6(remaining.reduce((sum, row) => sum + (row.value ?? 0), 0) + (current.cash ?? 0))
-    : (current.currency === 'USD' && current.net !== null ? round6(current.net - removedValue) : current.net)
+  const net = (isManual ? totalValue(remaining, current.cash) : undefined)
+    ?? (current.currency === 'USD' && current.net !== null ? round6(current.net - removedValue) : current.net)
   const unrealized = isManual
     ? totalUnrealized(remaining)
-    : current.unrealized
+    : (current.currency === 'USD' && current.unrealized !== null && removed && removed.unrealized !== null
+        ? round6(current.unrealized - removed.unrealized)
+        : totalUnrealized(remaining))
 
   return {
     ...current,

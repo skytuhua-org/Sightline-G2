@@ -65,19 +65,20 @@ export function wordsToDigits(input: string): string {
         matched = true
         j++
       } else if (w === 'hundred') {
-        ambiguous ||= current >= 100
+        ambiguous ||= matched && (!current || current >= 100 || (total > 0 && current > 9))
         matched = true
         current = (current || 1) * 100
         room = 100
         j++
       } else if (w === 'thousand') {
-        ambiguous ||= total > 0
+        ambiguous ||= matched && (!current || total > 0)
         matched = true
         total += (current || 1) * 1000
         current = 0
         room = 100
         j++
-      } else if (w === 'and' && matched && j + 1 < words.length && isNumberToken(words[j + 1].toLowerCase().replace(/[^a-z]/g, ''))) {
+      } else if (w === 'and' && matched && room === 100 && /^[a-z]{2,}\b/i.test(words[j + 1] ?? '') &&
+          isNumberToken(words[j + 1].toLowerCase().replace(/[^a-z]/g, ''))) {
         j++
       } else {
         break
@@ -119,12 +120,41 @@ export function wordsToDigits(input: string): string {
   return out.join('')
 }
 
+// Turn every number in the phrase into digits: "one hundred dollars and five cents" becomes "100.05".
+function digitize(text: string) {
+  return wordsToDigits(text.replace(/[,?]/g, ''))
+    .replace(/(^|[^\d.])(\d+) point (\d+)\b/gi, '$1$2.$3')
+    .replace(/(^|[^\d.$])(\$?)(\d+)( dollars?)?( and)? (\d{1,2}) cents?\b/gi,
+      (all, before, sign, whole, dollars, and, cents) =>
+        sign || dollars || and ? before + sign + whole + '.' + cents.padStart(2, '0') : all)
+    .replace(/(^|\b(?:at|for|price|is|of) )(\d{1,2}) cents?\b/gi, (_, before, cents) => before + '0.' + cents.padStart(2, '0'))
+}
+
+// A holding is saved from what was heard, so a number with anything left over is asked for, not guessed.
+const leftoverNumber = new RegExp([
+  '\\?',
+  '\\b(?:point|cents?|hundred|thousand|million|billion|dozen|half|quarters?|thirds?|a dollar)\\b',
+  '\\d[kmb]\\b',
+  '\\d and \\$?\\d',
+  '\\bdollars?(?: and)? \\$?\\d',
+  '(?:@|\\$|\\b(?:at|for|price|is|of) )\\$?[\\d.]+ \\$?\\d'
+].join('|'), 'i')
+const splitQuantity = /[\d?](?: and| point)? \d+(?:\.\d+)?\s*(?:shares?|shs?|units?)\b/i
+
+function numbersIn(text: string) {
+  return text.match(/\d+(?:\.\d+)?/g) ?? []
+}
+
 export function parseSpokenNumber(raw: string): number | undefined {
-  const normalized = wordsToDigits(raw.replaceAll(',', ''))
-  const match = normalized.match(/\b\d+(?:\.\d+)?\b/)
-  if (!match) return undefined
-  const value = Number(match[0])
+  const digitized = digitize(raw)
+  const numbers = numbersIn(digitized)
+  if (numbers.length !== 1 || leftoverNumber.test(digitized)) return undefined
+  const value = Number(numbers[0])
   return Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+export function mentionsQuantity(text: string) {
+  return /\b(?:shares?|shs?|units?|quantity|qty)\b/i.test(text)
 }
 
 function extractFallbackSymbol(text: string): { symbol?: string, rest: string } {
@@ -156,10 +186,7 @@ export function parseVoiceHolding(transcript: string): VoiceHoldingDraft {
     remainder = fallback.rest
   }
 
-  const digitized = wordsToDigits(remainder.replaceAll(',', ''))
-    .replace(/(\$\d+|\d+ dollars?|\d+(?= and ))(?: and)? (\d{1,2}) cents?\b/gi, (_, dollars, cents) => dollars.replace(/ dollars?/i, '') + '.' + cents.padStart(2, '0'))
-    .replace(/\S+ dollars?(?: and)? \d{1,2} cents?\b/gi, '?')
-    .replace(/\b(\d{1,2}) cents?\b/gi, (_, cents) => '0.' + cents.padStart(2, '0'))
+  const digitized = digitize(remainder)
   let quantity: number | undefined
   let price: number | undefined
   const consumed = new Set<number>()
@@ -209,6 +236,11 @@ export function parseVoiceHolding(transcript: string): VoiceHoldingDraft {
     else if (price === undefined) price = val
   }
 
+  if (splitQuantity.test(digitized)) quantity = undefined
+  if (leftoverNumber.test(digitized) || numbersIn(digitized).length > 2) {
+    price = undefined
+    if (!mentionsQuantity(digitized)) quantity = undefined
+  }
   return { symbol, quantity, price }
 }
 
@@ -231,7 +263,12 @@ let activeCancel: (() => void) | undefined
 const maxClipBytes = 320_000
 const maxCaptureMs = 8_000
 
+// Opening the microphone is asynchronous, so a capture can be stopped or replaced before it is ready.
+let captureStops = 0
+let latestCapture = 0
+
 export function stopVoice() {
+  captureStops++
   activeCancel?.()
   activeCancel = undefined
 }
@@ -260,6 +297,7 @@ export interface VoiceCaptureSession {
 export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Promise<VoiceCaptureSession> {
   if (!apiKey) throw Error('Enter your Deepgram API key first.')
   stopVoice()
+  const capture = latestCapture = captureStops
 
   const mode = options.source ?? 'auto'
   const useBridgePcm = !!options.bridge && (
@@ -306,7 +344,8 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
     }
     releaseMic = async () => {
       unsubscribe()
-      await bridge.audioControl(false).catch(() => false)
+      // A newer capture now owns the one microphone switch.
+      if (capture === latestCapture) await bridge.audioControl(false).catch(() => false)
     }
   } else {
     if (!globalThis.navigator?.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
@@ -333,6 +372,11 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
       stopTracks()
       throw error
     }
+  }
+
+  if (capture !== captureStops) {
+    await releaseMic()
+    throw Error('Voice input cancelled.')
   }
 
   let opened = false

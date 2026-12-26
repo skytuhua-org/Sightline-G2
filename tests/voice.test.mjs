@@ -227,3 +227,143 @@ test('interrupting a G2 capture leaves the Listening screen instead of stranding
   assert.deepEqual(titles, ['Listening…'])
   assert.deepEqual(mic, [true, false, true, false])
 })
+
+test('a spoken price is read exactly or asked for, never misread', () => {
+  const ones = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
+    'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
+  const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
+  const small = n => n < 20 ? ones[n] : (tens[Math.floor(n / 10)] + ' ' + ones[n % 10]).trim()
+  const words = (n, and = ' ') => {
+    const parts = []
+    if (n >= 1000) parts.push(ones[Math.floor(n / 1000)] + ' thousand')
+    if (n % 1000 >= 100) parts.push(ones[Math.floor(n % 1000 / 100)] + ' hundred')
+    const rest = small(n % 100)
+    return parts.join(' ') + (rest ? (parts.length ? and : '') + rest : '')
+  }
+  const read = price => parseVoiceHolding('ten shares of Apple at ' + price)
+  const exact = (phrase, price) => assert.deepEqual(read(phrase), { symbol: 'AAPL', quantity: 10, price }, phrase)
+  const safe = (phrase, price) => {
+    const result = read(phrase)
+    assert.equal(result.quantity, 10, phrase)
+    assert.ok(result.price === undefined || result.price === price, phrase + ' read as ' + result.price)
+  }
+  for (let n = 1; n < 10000; n += n < 130 ? 1 : 23) {
+    exact(words(n), n)
+    exact(words(n, ' and ') + ' dollars', n)
+    for (const cents of [1, 5, 10, 12, 25, 50, 99]) {
+      const price = Number((n + cents / 100).toFixed(2))
+      exact(words(n) + ' dollars and ' + small(cents) + ' cents', price)
+      exact(n + ' dollars ' + cents + ' cents', price)
+      exact(n + ' and ' + cents + ' cents', price)
+      exact('$' + price.toFixed(2), price)
+      if (cents >= 10) {
+        exact(words(n) + ' point ' + small(cents), price)
+        exact(n + ' point ' + cents, price)
+        safe(words(n) + ' dollars ' + small(cents), price)
+        safe(n + ' dollars and ' + small(cents), price)
+        if (n % 100) safe(words(n) + ' ' + small(cents), price)
+      }
+      if (n % 100) safe(words(n) + ' and ' + small(cents) + ' cents', price)
+      if (n > 100 && n < 1000 && n % 100) {
+        // "one thirty five", "one oh five", with every way of adding cents
+        const short = ones[Math.floor(n / 100)] + ' ' + (n % 100 < 10 ? 'oh ' : '') + small(n % 100)
+        safe(short, n)
+        for (const tail of [small(cents), 'and ' + cents + ' cents', cents + ' cents', 'point ' + cents,
+          'point ' + small(cents), 'dollars and ' + small(cents) + ' cents', 'dollars ' + cents]) {
+          if (cents >= 10 || !tail.includes('point')) safe(short + ' ' + tail, price)
+        }
+      }
+    }
+  }
+  for (const phrase of ['one hundred and fifty cents', 'one hundred and a hundred', 'one thousand oh hundred',
+    'two thousand fifty hundred', 'zero hundred', 'point five', 'a dollar fifty', '135 and a half', 'two million',
+    '100 point 5 5', 'one hundred 35', '1.5k', '135.50 and 5 cents']) {
+    assert.equal(read(phrase).price, undefined, phrase)
+  }
+  assert.deepEqual(parseVoiceHolding('one hundred 35 shares of Apple at 20'),
+    { symbol: 'AAPL', quantity: undefined, price: undefined })
+  exact('fifty cents', 0.5)
+  exact('one hundred point 5', 100.5)
+  assert.equal(parseSpokenNumber('twenty and five cents'), 20.05)
+})
+
+test('a newer G2 capture keeps the microphone when an interrupted one opens late', async t => {
+  const prevWS = globalThis.WebSocket
+  globalThis.WebSocket = class { readyState = 0; send() {} close() {} }
+  t.after(() => {
+    globalThis.WebSocket = prevWS
+    setVoiceKey('')
+  })
+  setVoiceKey('key')
+  const mic = [], opens = []
+  const bridge = {
+    onEvenHubEvent: () => () => {},
+    audioControl: open => {
+      mic.push(open)
+      return open ? new Promise(resolve => opens.push(() => resolve(true))) : Promise.resolve(true)
+    }
+  }
+  const first = startVoiceCapture({ bridge, source: 'glasses' })
+  stopVoice()
+  const second = startVoiceCapture({ bridge, source: 'glasses' })
+  opens[1]()
+  const session = await second
+  opens[0]()
+  await assert.rejects(first, /cancelled/)
+  assert.deepEqual(mic, [true, true])
+  stopVoice()
+  assert.deepEqual(mic, [true, true, false])
+  await assert.rejects(session.finish())
+})
+
+test('cancelling while recognizing ignores the late result, and a bare number fills the missing price', async t => {
+  let socket
+  const prevWS = globalThis.WebSocket
+  globalThis.WebSocket = class {
+    readyState = 1
+    constructor() { socket = this }
+    send() {}
+    close() { this.readyState = 3 }
+    say(transcript) {
+      this.onmessage({ data: JSON.stringify({ is_final: true, channel: { alternatives: [{ transcript }] } }) })
+      this.onclose({ code: 1000 })
+    }
+  }
+  t.after(() => {
+    globalThis.WebSocket = prevWS
+    setVoiceKey('')
+  })
+  setVoiceKey('key')
+  let listener, menu, backs = 0
+  const picked = []
+  const flows = createG2VoiceFlows({
+    getBridge: () => ({ audioControl: async () => true, onEvenHubEvent: cb => { listener = cb; return () => {} } }),
+    openMenu: (panel, choices) => { menu = { panel, choices } },
+    goBack: () => { backs++ },
+    onSelectSymbol: symbol => picked.push(symbol)
+  })
+  const settle = () => new Promise(resolve => setTimeout(resolve, 5))
+  const finish = async () => {
+    await settle()
+    socket.onopen()
+    listener({ audioEvent: { audioPcm: new Uint8Array([1, 2]) } })
+    menu.choices[0][1]()
+    await settle()
+  }
+  flows.startVoiceSearch()
+  await finish()
+  assert.equal(menu.panel.title, 'Recognizing…')
+  menu.choices[0][1]()
+  socket.say('Apple')
+  await settle()
+  assert.equal(backs, 1)
+  assert.deepEqual(picked, [])
+  assert.equal(menu.panel.title, 'Recognizing…', 'no Try again screen after cancelling')
+
+  flows.startVoiceHolding({ symbol: 'AAPL', quantity: 10 })
+  await finish()
+  socket.say('135.50')
+  await settle()
+  assert.deepEqual(menu.panel.rows.slice(0, 2), [['Quantity', '10'], ['Price', '$135.50']])
+  flows.stop()
+})
