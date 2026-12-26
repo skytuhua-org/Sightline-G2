@@ -81,6 +81,7 @@ export function createG2VoiceFlows(deps: G2VoiceDeps) {
         source: bridge ? 'glasses' : 'phone',
         onAutoFinish: promise => void handleResult(promise)
       })
+      if (id !== run) return capture.cancel()
       deps.openMenu(
         { label, title: 'Listening…', rows: [[promptRow, ''], ['Tap Done when finished', '']] },
         [

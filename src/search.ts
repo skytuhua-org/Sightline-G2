@@ -94,8 +94,15 @@ export function matchMarketSpan(transcript: string): MarketMatch | undefined {
   const unique = [...new Set(maximal.map(m => m.symbol))]
   if (unique.length !== 1) return undefined
   const chosen = maximal.find(m => m.symbol === unique[0])!
-  const rawTokens = raw.replaceAll('&', ' and ').match(/[A-Za-z0-9.$]+/g) ?? words
-  const stripped = rawTokens.filter((_, index) => index < chosen.start || index > chosen.end).join(' ')
+  // One token can hold several phrase words: "2.75" is "2 75" and "BRK.B" is "brk b".
+  // A ";" stays where the name was, so the numbers on either side of it are not read as one.
+  let position = 0
+  const stripped = (raw.replaceAll('&', ' and ').match(/[A-Za-z0-9.$@]+|;/g) ?? []).flatMap(token => {
+    const start = position
+    position += canonicalPhrase(token).split(/\s+/).filter(Boolean).length
+    if (position <= chosen.start || start > chosen.end) return [token]
+    return start <= chosen.start ? [';'] : []
+  }).join(' ')
   return { symbol: chosen.symbol, stripped }
 }
 

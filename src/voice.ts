@@ -71,7 +71,7 @@ export function wordsToDigits(input: string): string {
         room = 100
         j++
       } else if (w === 'thousand') {
-        ambiguous ||= matched && (!current || total > 0)
+        ambiguous ||= matched && (!current || current >= 1000 || total > 0)
         matched = true
         total += (current || 1) * 1000
         current = 0
@@ -120,14 +120,34 @@ export function wordsToDigits(input: string): string {
   return out.join('')
 }
 
+// Drop thousands separators, then keep other punctuation as ";" because it separates numbers.
+function tidy(text: string) {
+  return text
+    .replace(/(\d),(?=\d{3}(?!\d))/g, '$1')
+    .replace(/\s*¢/g, ' cents')
+    .replace(/(^|[\s$])\.(?=\d)/g, (_, before) => before + '0.')
+    .replace(/(thousand),/gi, '$1')
+    .replace(/[,?!]|\.(?=\s|$)/g, ' ; ')
+    .replace(/[\s;]+$/, '')
+}
+
 // Turn every number in the phrase into digits: "one hundred dollars and five cents" becomes "100.05".
 function digitize(text: string) {
-  return wordsToDigits(text.replace(/[,?]/g, ''))
+  const plain = tidy(text).replace(/\s+/g, ' ')
+    // Decimals are read digit by digit, so "point oh five" must keep its zero.
+    .replace(/\bpoint((?: (?:oh|zero|one|two|three|four|five|six|seven|eight|nine)\b)+)( \d(?![\d.]))?/gi,
+      (_, spoken: string, last = '') => {
+        const digits = spoken.trim().toLowerCase().split(' ').map(word => smallWords[word]).join('')
+        return 'point ' + digits + (/^0+$/.test(digits) ? last.trim() : last)
+      })
+  return wordsToDigits(plain)
     .replace(/(^|[^\d.])(\d+) point (\d+)\b/gi, '$1$2.$3')
     .replace(/(^|[^\d.$])(\$?)(\d+)( dollars?)?( and)? (\d{1,2}) cents?\b/gi,
       (all, before, sign, whole, dollars, and, cents) =>
-        sign || dollars || and ? before + sign + whole + '.' + cents.padStart(2, '0') : all)
+        sign || dollars || and ? before + (sign || dollars ? '$' : '') + whole + '.' + cents.padStart(2, '0') : all)
     .replace(/(^|\b(?:at|for|price|is|of) )(\d{1,2}) cents?\b/gi, (_, before, cents) => before + '0.' + cents.padStart(2, '0'))
+    // "135 dollars" is a price wherever it is said, never a share count.
+    .replace(/(^|[^\d.$])(\d+(?:\.\d+)?) dollars?\b/gi, (_, before, amount) => before + '$' + amount)
 }
 
 // A holding is saved from what was heard, so a number with anything left over is asked for, not guessed.
@@ -139,7 +159,7 @@ const leftoverNumber = new RegExp([
   '\\bdollars?(?: and)? \\$?\\d',
   '(?:@|\\$|\\b(?:at|for|price|is|of) )\\$?[\\d.]+ \\$?\\d'
 ].join('|'), 'i')
-const splitQuantity = /[\d?](?: and| point)? \d+(?:\.\d+)?\s*(?:shares?|shs?|units?)\b/i
+const splitQuantity = /[\d?](?: and| point)? \d+(?:\.\d+)?(?: ;)?\s*(?:shares?|shs?|units?)\b/i
 
 function numbersIn(text: string) {
   return text.match(/\d+(?:\.\d+)?/g) ?? []
@@ -154,7 +174,7 @@ export function parseSpokenNumber(raw: string): number | undefined {
 }
 
 export function mentionsQuantity(text: string) {
-  return /\b(?:shares?|shs?|units?|quantity|qty)\b/i.test(text)
+  return /\b(?:shares?|shs?|units?|quantity|qty)\b/i.test(text.replace(/\b(?:per|a|each) share\b/gi, ''))
 }
 
 function extractFallbackSymbol(text: string): { symbol?: string, rest: string } {
@@ -165,7 +185,7 @@ function extractFallbackSymbol(text: string): { symbol?: string, rest: string } 
         !['ADD', 'BUY', 'AT', 'OF', 'FOR', 'USD', 'SHARES', 'SHARE', 'PRICE', 'QTY'].includes(clean)) {
       const symbol = normalizeTicker(clean)
       if (symbol) {
-        return { symbol, rest: tokens.filter((_, idx) => idx !== i).join(' ') }
+        return { symbol, rest: tokens.map((token, idx) => idx === i ? ';' : token).join(' ') }
       }
     }
   }
@@ -173,8 +193,7 @@ function extractFallbackSymbol(text: string): { symbol?: string, rest: string } 
 }
 
 export function parseVoiceHolding(transcript: string): VoiceHoldingDraft {
-  // Drop thousands separators before the text is split into words.
-  const raw = transcript.trim().replace(/(\d),(?=\d{3}(?!\d))/g, '$1')
+  const raw = tidy(transcript.trim())
   if (!raw || hasCryptoTerm(raw)) return { symbol: undefined, quantity: undefined, price: undefined }
 
   const span = matchMarketSpan(raw)
@@ -204,7 +223,7 @@ export function parseVoiceHolding(transcript: string): VoiceHoldingDraft {
   }
 
   // Match explicit quantity patterns ("10 shares", "quantity 4", "qty 15").
-  const qtyAfter = /(\d+(?:\.\d+)?)\s*(?:shares?|shs?|units?)\b/gi
+  const qtyAfter = /(\d+(?:\.\d+)?)(?: ;)?\s*(?:shares?|shs?|units?)\b/gi
   while ((m = qtyAfter.exec(digitized)) !== null) {
     const val = Number(m[1])
     if (Number.isFinite(val) && val > 0 && quantity === undefined && !consumed.has(m.index)) {
@@ -333,11 +352,11 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
     })
     try {
       let opened = await bridge.audioControl(true, inputSource)
-      if (!opened && mode === 'auto') {
+      if (!opened && mode === 'auto' && capture === captureStops) {
         inputSource = 'phone' as AudioInputSource
         opened = await bridge.audioControl(true, inputSource)
       }
-      if (!opened) throw Error('Microphone unavailable. Check Even Hub microphone permission.')
+      if (!opened && capture === captureStops) throw Error('Microphone unavailable. Check Even Hub microphone permission.')
     } catch (error) {
       unsubscribe()
       throw error

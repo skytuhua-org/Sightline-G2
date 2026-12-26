@@ -290,11 +290,13 @@ async function shotHash() {
 }
 
 async function screenshot(name) {
-  const response = await api('/api/screenshot/glasses')
-  const raw = Buffer.from(await response.arrayBuffer())
-  const analysis = await analyzePng(browser, raw)
+  // The simulator can accept a page before it paints it, so give a blank framebuffer time to fill.
+  const { raw, analysis } = await waitFor(async () => {
+    const raw = Buffer.from(await (await api('/api/screenshot/glasses')).arrayBuffer())
+    const analysis = await analyzePng(browser, raw)
+    return analysis.lit >= 100 && { raw, analysis }
+  }, name + ' to be drawn', 30)
   if (analysis.width !== 576 || analysis.height !== 288) throw Error(name + ' has unexpected framebuffer size')
-  if (analysis.lit < 100) throw Error(name + ' is blank or nearly blank')
   writeFileSync(path.join(artifacts, name + '-raw.png'), raw)
   writeFileSync(path.join(artifacts, name + '.png'), Buffer.from(analysis.composite.split(',')[1], 'base64'))
   const hash = createHash('sha256').update(raw).digest('hex')

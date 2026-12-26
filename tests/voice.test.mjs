@@ -275,6 +275,45 @@ test('a spoken price is read exactly or asked for, never misread', () => {
       }
     }
   }
+  // Every way of saying the whole part, with every way of saying the decimals, in every position.
+  const digit = n => ['zero', ...ones.slice(1, 10)][n]
+  for (const n of [7, 20, 105, 135, 1250]) {
+    for (let cents = 0; cents < 100; cents++) {
+      const pair = String(cents).padStart(2, '0')
+      const [a, b] = [Number(pair[0]), Number(pair[1])]
+      const price = Number(n + '.' + pair)
+      const decimals = [pair, digit(a) + ' ' + digit(b)]
+      if (!a) decimals.push('oh ' + digit(b), 'oh ' + b, 'zero ' + b)
+      if (!b) decimals.push(String(a), digit(a), digit(a) + ' oh')
+      if (cents >= 10) decimals.push(small(cents))
+      for (const whole of [String(n), words(n), words(n, ' and ')]) {
+        for (const decimal of decimals) {
+          const spoken = whole + ' point ' + decimal
+          exact(spoken, price)
+          assert.equal(parseSpokenNumber(spoken), price, spoken)
+          assert.deepEqual(parseVoiceHolding(spoken + ' shares of Apple at 20'),
+            { symbol: 'AAPL', quantity: price, price: 20 }, spoken)
+          assert.deepEqual(parseVoiceHolding('Apple 10 ' + spoken), { symbol: 'AAPL', quantity: 10, price }, spoken)
+        }
+      }
+    }
+  }
+  exact('0 point oh five', 0.05)
+  assert.deepEqual(parseVoiceHolding('Apple 135 dollars'), { symbol: 'AAPL', quantity: undefined, price: 135 })
+  assert.deepEqual(parseVoiceHolding('135.50 dollars Apple 10 shares'), { symbol: 'AAPL', quantity: 10, price: 135.5 })
+  exact('one thousand, two hundred and fifty', 1250)
+  assert.deepEqual(parseVoiceHolding('Apple at twenty, one hundred and fifty shares'),
+    { symbol: 'AAPL', quantity: 150, price: 20 })
+  assert.deepEqual(parseVoiceHolding('Apple ninety nine dollars and twenty five cents'),
+    { symbol: 'AAPL', quantity: undefined, price: 99.25 })
+  // A decimal before the name must not shift which words belong to the stock.
+  for (const [phrase, symbol] of [['2.75 Apple 135', 'AAPL'], ['2.75 BRK.B 135', 'BRK.B'],
+    ['2.75 units of S&P 500 @ one hundred thirty five', 'SPY'], ['$135 AT&T 2.75 shares', 'T'],
+    ['2.75 Visa one hundred thirty five', 'V'], ['2.75 Ford shares at 135', 'F'], ['2.75 ZM shares @ 135', 'ZM'],
+    ['Visa at one hundred and thirty five, 2.75 shares', 'V'], ['ZM. Price $135. 2.75 shares.', 'ZM']]) {
+    assert.deepEqual(parseVoiceHolding(phrase), { symbol, quantity: 2.75, price: 135 }, phrase)
+  }
+  for (const half of ['.50', '$.50', '50¢', 'zero point five']) exact(half, 0.5)
   for (const phrase of ['one hundred and fifty cents', 'one hundred and a hundred', 'one thousand oh hundred',
     'two thousand fifty hundred', 'zero hundred', 'point five', 'a dollar fifty', '135 and a half', 'two million',
     '100 point 5 5', 'one hundred 35', '1.5k', '135.50 and 5 cents']) {
@@ -365,5 +404,12 @@ test('cancelling while recognizing ignores the late result, and a bare number fi
   socket.say('135.50')
   await settle()
   assert.deepEqual(menu.panel.rows.slice(0, 2), [['Quantity', '10'], ['Price', '$135.50']])
+  flows.stop()
+
+  flows.startVoiceHolding({ symbol: 'AAPL', quantity: 10 })
+  await finish()
+  socket.say('200.50 per share')
+  await settle()
+  assert.deepEqual(menu.panel.rows[1], ['Price', '$200.50'])
   flows.stop()
 })
