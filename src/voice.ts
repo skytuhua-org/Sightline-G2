@@ -127,13 +127,16 @@ function tidy(text: string) {
     .replace(/\s*¢/g, ' cents')
     .replace(/(^|[\s$])\.(?=\d)/g, (_, before) => before + '0.')
     .replace(/(thousand),/gi, '$1')
-    .replace(/[,?!]|\.(?=\s|$)/g, ' ; ')
+    .replace(/[,?!:;]|\.(?=\s|$)/g, ' ; ')
     .replace(/[\s;]+$/, '')
 }
 
 // Turn every number in the phrase into digits: "one hundred dollars and five cents" becomes "100.05".
 function digitize(text: string) {
   const plain = tidy(text).replace(/\s+/g, ' ')
+    .replace(/\b(?:per|a|each)(?: ;)* share\b ?/gi, '')
+    // In "quantity, 10" the comma belongs to the label.
+    .replace(/\b(quantity|qty|shares?|shs?|units?|price|is|at)(?: ;)+/gi, '$1')
     // Decimals are read digit by digit, so "point oh five" must keep its zero.
     .replace(/\bpoint((?: (?:oh|zero|one|two|three|four|five|six|seven|eight|nine)\b)+)( \d(?![\d.]))?/gi,
       (_, spoken: string, last = '') => {
@@ -157,9 +160,10 @@ const leftoverNumber = new RegExp([
   '\\d[kmb]\\b',
   '\\d and \\$?\\d',
   '\\bdollars?(?: and)? \\$?\\d',
-  '(?:@|\\$|\\b(?:at|for|price|is|of) )\\$?[\\d.]+ \\$?\\d'
+  '(?:@|\\$|\\b(?:at|for|price|is|of) )\\$?[\\d.]+ (?!\\d+(?:\\.\\d+)?(?: ;)? (?:shares?|shs?|units?)\\b)\\$?\\d'
 ].join('|'), 'i')
-const splitQuantity = /[\d?](?: and| point)? \d+(?:\.\d+)?(?: ;)?\s*(?:shares?|shs?|units?)\b/i
+const splitQuantity = /\?(?: ;)? (?:shares?|shs?|units?)\b|[\d?](?: and| point)? \d+(?:\.\d+)?(?: ;)?\s*(?:shares?|shs?|units?)\b/i
+const sharesAfterPrice = /(?:@|\$|\b(?:at|for|price|is|of) )\$?[\d.]+ \d+(?:\.\d+)?(?: ;)? (?:shares?|shs?|units?)\b/i
 
 function numbersIn(text: string) {
   return text.match(/\d+(?:\.\d+)?/g) ?? []
@@ -255,7 +259,7 @@ export function parseVoiceHolding(transcript: string): VoiceHoldingDraft {
     else if (price === undefined) price = val
   }
 
-  if (splitQuantity.test(digitized)) quantity = undefined
+  if (splitQuantity.test(digitized) && !sharesAfterPrice.test(digitized)) quantity = undefined
   if (leftoverNumber.test(digitized) || numbersIn(digitized).length > 2) {
     price = undefined
     if (!mentionsQuantity(digitized)) quantity = undefined
