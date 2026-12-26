@@ -237,8 +237,8 @@ const output = glasses((status, ready) => {
     return
   }
   if (action === 'back') {
-    if (menu.active) return menu.back()
     if (nav.screen === 'home') return confirmExit()
+    if (menu.active) return menu.back()
     return goBack()
   }
   if (menu.active) return menu.navigate(action)
@@ -425,14 +425,7 @@ function goBack(): void {
 }
 
 function confirmExit() {
-  nav.push('exit')
-  menu.open({ label: 'Sightline', title: 'Exit app?', rows: [] }, [
-    ['Cancel', goBack],
-    ['Confirm exit', async () => {
-      const closed = await output.bridge?.shutDownPageContainer(0).catch(() => false)
-      if (!closed && nav.screen === 'exit') goBack()
-    }]
-  ], goBack)
+  void output.bridge?.shutDownPageContainer(1).catch(() => false)
 }
 
 const g2Voice = createG2VoiceFlows({
@@ -517,7 +510,7 @@ function showHome() {
     options.push(['Voice search', () => { nav.push('quote'); g2Voice.startVoiceSearch() }])
     options.push(['Add holding (voice)', () => { nav.push('setting'); g2Voice.startVoiceHolding() }])
   }
-  options.push(['Exit…', confirmExit])
+  options.push(['Exit…', confirmExit, true])
   menu.open(portfolioPanel(data), options, confirmExit)
 }
 

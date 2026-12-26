@@ -1,6 +1,6 @@
 import type { Portfolio } from './statement.ts'
 
-export type Choice = [label: string, run: (() => void) | null]
+export type Choice = [label: string, run: (() => void) | null, keepOpen?: boolean]
 export type MenuRow = [label: string, value: string]
 export interface Panel {
   label: string
@@ -66,7 +66,7 @@ export function glassMenu(show: (page: MenuPage) => void) {
   function select(index: number) {
     const choice = choices[index]
     if (!choice?.[1]) return
-    choices = []
+    if (!choice[2]) choices = []
     choice[1]()
   }
 
