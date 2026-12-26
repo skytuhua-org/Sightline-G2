@@ -1,6 +1,6 @@
 {
   "name": "sightline-g2",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,7 +17,7 @@
   "dependencies": {
     "@evenrealities/even_hub_sdk": "0.0.16",
     "lightweight-charts": "5.0.9",
-    "papaparse": "5.5.3"
+    "papaparse": "5.7.2"
   },
   "devDependencies": {
     "@evenrealities/evenhub-cli": "0.3.1",

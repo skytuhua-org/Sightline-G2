@@ -286,6 +286,48 @@ test('declining the system exit dialog keeps every gesture working', async t => 
   assert.equal(actions.at(-1), 'tap')
 })
 
+test('a foreground exit after a real exit does not revive input', async t => {
+  const { host, actions, layouts } = setup(t)
+  await flushGlasses()
+  for (const events of [
+    [{ sysEvent: { eventType: Event.SYSTEM_EXIT_EVENT } }, { sysEvent: { eventType: Event.FOREGROUND_EXIT_EVENT } }],
+    [{ sysEvent: { eventType: Event.FOREGROUND_EXIT_EVENT }, textEvent: { eventType: Event.SYSTEM_EXIT_EVENT } }]
+  ]) {
+    host.emit({ sysEvent: { eventType: Event.FOREGROUND_ENTER_EVENT } })
+    await flushGlasses()
+    const layoutCount = layouts.length
+    for (const event of events) host.emit(event)
+    await flushGlasses()
+    const actionCount = actions.length
+    host.emit({ sysEvent: { eventType: Event.CLICK_EVENT } })
+    assert.equal(actions.length, actionCount)
+    assert.equal(layouts.length, layoutCount)
+  }
+})
+
+test('redraws rejected after a foreground exit stop retrying until the user is back', async t => {
+  const { host, layouts, statuses, clock } = setup(t)
+  await flushGlasses()
+  const rebuildPage = host.rebuildPageContainer
+  let attempts = 0
+  host.rebuildPageContainer = async () => { attempts++; return false }
+  host.emit({ sysEvent: { eventType: Event.FOREGROUND_EXIT_EVENT } })
+  await flushGlasses()
+  for (let i = 0; i < 10; i++) {
+    clock.advance(4000)
+    await flushGlasses()
+  }
+  assert.equal(attempts, 3)
+  assert.deepEqual(statuses.at(-1), ['G2 · paused', false])
+
+  host.rebuildPageContainer = rebuildPage
+  const layoutCount = layouts.length
+  host.emit({ sysEvent: { eventType: Event.CLICK_EVENT } })
+  await flushGlasses()
+  assert.equal(layouts.length, layoutCount + 1, 'input proves the page is back, so redraw it')
+  assert.deepEqual(statuses.at(-1), ['G2 · menu', true])
+})
+
 test('exited glasses ignore stray input until foreground enter re-enables it', async t => {
   const { host, actions, layouts } = setup(t)
   await flushGlasses()

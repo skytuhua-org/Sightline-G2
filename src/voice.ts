@@ -22,6 +22,7 @@ function isNumberToken(word: string) {
 }
 
 // Convert spoken English number sequences ("four hundred twenty five point five") into decimal strings.
+// A sequence with no single reading ("one thirty five fifty") becomes "?", so the app asks for it.
 export function wordsToDigits(input: string): string {
   const rawTokens = input.replace(/([a-z])-([a-z])/gi, '$1 $2').split(/(\s+)/)
   const words = rawTokens.filter((_, idx) => idx % 2 === 0)
@@ -31,6 +32,10 @@ export function wordsToDigits(input: string): string {
 
   while (i < words.length) {
     const clean = words[i].toLowerCase().replace(/[^a-z]/g, '')
+    if (clean === 'a' && /^(hundred|thousand)\b/i.test(words[i + 1] ?? '')) {
+      i++
+      continue
+    }
     if (!clean || clean === 'and' || clean === 'a' || !isNumberToken(clean) || clean === 'point') {
       out.push(words[i] + (seps[i] ?? ''))
       i++
@@ -46,8 +51,10 @@ export function wordsToDigits(input: string): string {
     while (j < words.length) {
       const w = words[j].toLowerCase().replace(/[^a-z]/g, '')
       if (w in smallWords && w !== 'a') {
-        ambiguous ||= smallWords[w] >= room
-        room = 0
+        // "One hundred oh five" is 105, but "one oh five" is not a sum.
+        const zero = smallWords[w] === 0
+        ambiguous ||= zero ? room < 100 : smallWords[w] >= room
+        room = zero ? 10 : 0
         current += smallWords[w]
         matched = true
         j++
@@ -57,11 +64,15 @@ export function wordsToDigits(input: string): string {
         current += tensWords[w]
         matched = true
         j++
-      } else if (w === 'hundred' && matched) {
+      } else if (w === 'hundred') {
+        ambiguous ||= current >= 100
+        matched = true
         current = (current || 1) * 100
         room = 100
         j++
-      } else if (w === 'thousand' && matched) {
+      } else if (w === 'thousand') {
+        ambiguous ||= total > 0
+        matched = true
         total += (current || 1) * 1000
         current = 0
         room = 100
@@ -75,10 +86,6 @@ export function wordsToDigits(input: string): string {
     if (!matched) {
       out.push(words[i] + (seps[i] ?? ''))
       i++
-      continue
-    }
-    if (ambiguous) {
-      for (; i < j; i++) out.push(words[i] + (seps[i] ?? ''))
       continue
     }
     let valueStr = String(total + current)
@@ -106,7 +113,7 @@ export function wordsToDigits(input: string): string {
       }
     }
     const trailingPunct = words[j - 1].match(/[^a-zA-Z0-9]+$/)?.[0] ?? ''
-    out.push(valueStr + trailingPunct + (seps[j - 1] ?? ''))
+    out.push((ambiguous ? '?' : valueStr) + trailingPunct + (seps[j - 1] ?? ''))
     i = j
   }
   return out.join('')
@@ -150,7 +157,8 @@ export function parseVoiceHolding(transcript: string): VoiceHoldingDraft {
   }
 
   const digitized = wordsToDigits(remainder.replaceAll(',', ''))
-    .replace(/(\$\d+|\d+ dollars?)(?: and)? (\d{1,2}) cents?\b/gi, (_, dollars, cents) => dollars.replace(/ dollars?/i, '') + '.' + cents.padStart(2, '0'))
+    .replace(/(\$\d+|\d+ dollars?|\d+(?= and ))(?: and)? (\d{1,2}) cents?\b/gi, (_, dollars, cents) => dollars.replace(/ dollars?/i, '') + '.' + cents.padStart(2, '0'))
+    .replace(/\S+ dollars?(?: and)? \d{1,2} cents?\b/gi, '?')
     .replace(/\b(\d{1,2}) cents?\b/gi, (_, cents) => '0.' + cents.padStart(2, '0'))
   let quantity: number | undefined
   let price: number | undefined
@@ -359,9 +367,8 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
   }
 
   function flushAudio() {
-    if (socket?.readyState !== 1) return
-    while (pendingChunks.length) socket.send(pendingChunks.shift()!)
-    if (ending) socket.send(JSON.stringify({ type: 'CloseStream' }))
+    while (pendingChunks.length && socket?.readyState === 1) socket.send(pendingChunks.shift()!)
+    if (ending && socket?.readyState === 1) socket.send(JSON.stringify({ type: 'CloseStream' }))
   }
 
   socket.onmessage = event => {

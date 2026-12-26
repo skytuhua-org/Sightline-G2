@@ -25,19 +25,37 @@ async function resolveSpokenSymbol(raw: string): Promise<{ symbol: string, name?
 }
 
 export function createG2VoiceFlows(deps: G2VoiceDeps) {
-  function cancelAndBack() {
+  let run = 0
+  let listening = false
+
+  function stop() {
     stopVoice()
+    listening = false
+    run++
+  }
+
+  function cancelAndBack() {
+    stop()
     deps.goBack()
   }
 
+  // The host or phone cut the capture short, so do not leave a dead Listening screen behind.
+  function interrupt() {
+    if (listening) cancelAndBack()
+    else stopVoice()
+  }
+
   async function listenWithMenu(label: string, promptRow: string, onTranscript: (text: string) => Promise<void>) {
-    stopVoice()
+    stop()
+    listening = true
+    const id = run
     const bridge = deps.getBridge()
     let finishing = false
 
     async function handleResult(promise: Promise<string>) {
       if (finishing) return
       finishing = true
+      listening = false
       deps.openMenu(
         { label, title: 'Recognizing…', rows: [['Deepgram · Nova-3', ''], ['Double tap to cancel', '']] },
         [['Cancel', cancelAndBack]],
@@ -63,15 +81,18 @@ export function createG2VoiceFlows(deps: G2VoiceDeps) {
         source: bridge ? 'glasses' : 'phone',
         onAutoFinish: promise => void handleResult(promise)
       })
+      if (id !== run) return capture.cancel()
       deps.openMenu(
         { label, title: 'Listening…', rows: [[promptRow, ''], ['Tap Done when finished', '']] },
         [
           ['Done speaking', () => void handleResult(capture.finish())],
-          ['Cancel', () => { capture.cancel(); deps.goBack() }]
+          ['Cancel', cancelAndBack]
         ],
-        () => { capture.cancel(); deps.goBack() }
+        cancelAndBack
       )
     } catch (error) {
+      if (id !== run) return
+      listening = false
       const detail = error instanceof Error ? error.message : 'Check microphone access.'
       deps.openMenu(
         { label, title: 'Mic unavailable', rows: [[detail.slice(0, 44), '']] },
@@ -145,5 +166,5 @@ export function createG2VoiceFlows(deps: G2VoiceDeps) {
     })
   }
 
-  return { startVoiceSearch, startVoiceFavorite, startVoiceHolding }
+  return { startVoiceSearch, startVoiceFavorite, startVoiceHolding, stop, interrupt }
 }

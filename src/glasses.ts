@@ -78,6 +78,8 @@ export function glasses(
   let busy = false
   let connected = true
   let active = true
+  // False after a foreground exit, until an enter event or any input shows the page is in front.
+  let foreground = true
   let created = false
   let rebuild = false
   let retry: number | undefined
@@ -234,8 +236,13 @@ export function glasses(
       failures = 0
     } catch {
       rebuild = created
-      status('G2 · retrying', false)
       failures++
+      // Off screen the host may reject every redraw. Input or an enter event starts them again.
+      if (!foreground && failures >= 3) {
+        status('G2 · paused', false)
+        return
+      }
+      status('G2 · retrying', false)
       // The first retry is quick because most transport errors are momentary.
       // Consecutive failures fall back to the original spaced cadence.
       retry = window.setTimeout(() => {
@@ -280,23 +287,29 @@ export function glasses(
     })
     host.onEvenHubEvent(event => {
       const inputs = [event.sysEvent, event.textEvent].filter(input => input !== undefined)
-      const lifecycleType = inputs.map(input => input.eventType).find(type =>
-        type === Event.FOREGROUND_ENTER_EVENT || type === Event.FOREGROUND_EXIT_EVENT ||
-        type === Event.SYSTEM_EXIT_EVENT || type === Event.ABNORMAL_EXIT_EVENT
-      )
+      const types = inputs.map(input => input.eventType)
+      if (types.includes(Event.SYSTEM_EXIT_EVENT) || types.includes(Event.ABNORMAL_EXIT_EVENT)) {
+        active = false
+        gesture('cancel')
+        return
+      }
       // Even's exit dialog and contextual menu send ENTER when they open and EXIT when they
-      // close, with this page still mounted. Only the exit events mean input has stopped.
-      if (lifecycleType !== undefined) {
-        active = lifecycleType === Event.FOREGROUND_ENTER_EVENT || lifecycleType === Event.FOREGROUND_EXIT_EVENT
-        if (lifecycleType !== Event.FOREGROUND_ENTER_EVENT) gesture('cancel')
-        if (active) {
-          rebuild = created
-          refresh()
-        }
+      // close, with this page still mounted, so a foreground exit must not stop input.
+      const entering = types.includes(Event.FOREGROUND_ENTER_EVENT)
+      if (entering || types.includes(Event.FOREGROUND_EXIT_EVENT)) {
+        foreground = entering
+        if (entering) active = true
+        else gesture('cancel')
+        rebuild = created
+        refresh()
         return
       }
       if (!active) return
-      const allTypes = [event.listEvent?.eventType, ...inputs.map(input => input.eventType)]
+      if (!foreground && (event.listEvent || inputs.length)) {
+        foreground = true
+        if (rebuild) refresh()
+      }
+      const allTypes = [event.listEvent?.eventType, ...types]
       if (allTypes.includes(Event.DOUBLE_CLICK_EVENT)) {
         emitBack()
         return

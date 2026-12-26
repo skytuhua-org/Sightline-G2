@@ -25,7 +25,7 @@ import { cachedChartFrame } from './chartCache.ts'
 import { bindStockAutocomplete } from './autocomplete.ts'
 import { createG2VoiceFlows } from './g2Voice.ts'
 import { normalizeTicker } from './stocks.ts'
-import { startVoiceCapture, stopVoice, voiceEnabled, type VoiceCaptureSession } from './voice.ts'
+import { startVoiceCapture, voiceEnabled, type VoiceCaptureSession } from './voice.ts'
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const symbol = element<HTMLSelectElement>('symbol')
@@ -219,7 +219,7 @@ const output = glasses((status, ready) => {
   device.classList.toggle('ready', ready)
 }, action => {
   if (action === 'cancel') {
-    stopVoice()
+    g2Voice.interrupt()
     return
   }
   if (noticeTimer !== undefined) {
@@ -227,7 +227,7 @@ const output = glasses((status, ready) => {
     return
   }
   if (action === 'hold') {
-    stopVoice()
+    g2Voice.stop()
     if (nav.screen !== 'home') openHomeMenu()
     return
   }
@@ -1027,7 +1027,7 @@ setMode('portfolio')
 openHomeMenu()
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    stopVoice()
+    g2Voice.interrupt()
     if (mode === 'market') cancelMarket()
     dashboard.pause()
     overview.pause()

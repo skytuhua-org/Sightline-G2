@@ -11,8 +11,15 @@ export interface HoldingInput {
 const maxQuantity = 1_000_000_000
 const maxPrice = 10_000_000
 
+const manualSource: PortfolioSource = { broker: 'manual', label: 'Manual portfolio', kind: 'positions', estimated: false }
+
 function round6(value: number) {
   return Math.round(value * 1_000_000) / 1_000_000
+}
+
+function totalUnrealized(holdings: Holding[]) {
+  if (holdings.some(row => row.unrealized === null)) return null
+  return round6(holdings.reduce((sum, row) => sum + row.unrealized!, 0))
 }
 
 export function upsertHolding(
@@ -49,7 +56,7 @@ export function upsertHolding(
       realized: null
     }
     return {
-      source: { broker: 'manual', label: 'Manual portfolio', kind: 'positions', estimated: false },
+      source: { ...manualSource },
       currency: 'USD',
       period: date,
       holdings: [holding],
@@ -73,19 +80,25 @@ export function upsertHolding(
     row.quantity > 0
   )
 
-  let previousValue = 0
+  let addedValue = round6(quantity * price)
+  let addedUnrealized = 0
   let nextHoldings: Holding[]
   if (existingIndex >= 0) {
     const prior = current.holdings[existingIndex]
-    // A purchase price is not a market price. Only a manual portfolio has nothing better to value by.
-    const mark = current.source?.broker === 'manual' ? price : prior.price ?? price
-    previousValue = prior.value ?? round6(prior.quantity * mark)
+    // A purchase price is not a market price. Only a self-entered portfolio has nothing better to value by.
+    const mark = current.source?.label === manualSource.label ? price
+      : prior.price ?? (prior.value !== null ? prior.value / prior.quantity : null)
     const mergedQuantity = round6(prior.quantity + quantity)
     const mergedAverage = prior.average !== null
       ? round6((prior.quantity * prior.average + quantity * price) / mergedQuantity)
       : null
-    const mergedValue = round6(mergedQuantity * mark)
-    const mergedUnrealized = mergedAverage !== null ? round6((mark - mergedAverage) * mergedQuantity) : null
+    const mergedValue = mark !== null ? round6(mergedQuantity * mark) : null
+    const mergedUnrealized = mark !== null && mergedAverage !== null
+      ? round6((mark - mergedAverage) * mergedQuantity) : null
+    if (mark !== null) {
+      addedValue = round6(mergedValue! - (prior.value ?? prior.quantity * mark))
+      if (mergedUnrealized !== null) addedUnrealized = round6(mergedUnrealized - (prior.unrealized ?? 0))
+    }
     const merged: Holding = {
       ...prior,
       name: prior.name && prior.name !== prior.symbol ? prior.name : entryName,
@@ -100,7 +113,6 @@ export function upsertHolding(
     delete merged.daily
     nextHoldings = current.holdings.map((row, idx) => idx === existingIndex ? merged : { ...row })
   } else {
-    const addedValue = round6(quantity * price)
     const added: Holding = {
       symbol,
       name: entryName,
@@ -119,7 +131,7 @@ export function upsertHolding(
 
   const isManual = current.source?.broker === 'manual'
   const source: PortfolioSource = isManual
-    ? { broker: 'manual', label: 'Manual portfolio', kind: 'positions', estimated: false }
+    ? { ...current.source! }
     : {
         broker: current.source?.broker ?? 'imported',
         label: (current.source?.label ?? 'Portfolio').replace(/ \+ manual$/, '') + ' + manual',
@@ -127,18 +139,14 @@ export function upsertHolding(
         ...(current.source?.estimated !== undefined ? { estimated: current.source.estimated } : {})
       }
 
-  const addedHoldingValue = existingIndex >= 0
-    ? (nextHoldings[existingIndex].value! - previousValue)
-    : round6(quantity * price)
-
   const net = isManual
     ? round6(nextHoldings.reduce((sum, row) => sum + (row.value ?? 0), 0) + (current.cash ?? 0))
-    : (current.currency === 'USD' && current.net !== null ? round6(current.net + addedHoldingValue) : current.net)
+    : (current.currency === 'USD' && current.net !== null ? round6(current.net + addedValue) : current.net)
 
   const unrealized = isManual
-    ? round6(nextHoldings.reduce((sum, row) => sum + (row.unrealized ?? 0), 0))
-    : (current.currency === 'USD' && nextHoldings.every(row => row.unrealized !== null)
-        ? round6(nextHoldings.reduce((sum, row) => sum + (row.unrealized ?? 0), 0))
+    ? totalUnrealized(nextHoldings)
+    : (current.currency === 'USD'
+        ? totalUnrealized(nextHoldings) ?? (current.unrealized !== null ? round6(current.unrealized + addedUnrealized) : null)
         : current.unrealized)
 
   const next: Portfolio = {
@@ -160,7 +168,7 @@ export function upsertHolding(
 }
 
 export function removeHolding(current: Portfolio, rawSymbol: string): Portfolio | undefined {
-  const symbol = normalizeTicker(chartSymbol(rawSymbol))
+  const symbol = normalizeTicker(chartSymbol(rawSymbol.trim().toUpperCase()))
   if (!symbol) return current
   const normalizedKey = chartSymbol(symbol)
   const removed = current.holdings.find(row => chartSymbol(row.symbol) === normalizedKey)
@@ -174,7 +182,7 @@ export function removeHolding(current: Portfolio, rawSymbol: string): Portfolio 
     ? round6(remaining.reduce((sum, row) => sum + (row.value ?? 0), 0) + (current.cash ?? 0))
     : (current.currency === 'USD' && current.net !== null ? round6(current.net - removedValue) : current.net)
   const unrealized = isManual
-    ? round6(remaining.reduce((sum, row) => sum + (row.unrealized ?? 0), 0))
+    ? totalUnrealized(remaining)
     : current.unrealized
 
   return {

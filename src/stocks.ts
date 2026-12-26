@@ -193,7 +193,7 @@ export function hasCryptoTerm(text: string) {
 export function normalizeTicker(raw: string): string | undefined {
   const cleaned = raw.trim().toUpperCase().replace(/\s+/g, ' ')
   if (!cleaned || hasCryptoTerm(cleaned)) return undefined
-  if (cleaned === 'BRK B' || cleaned === 'BRK-B') return 'BRK.B'
+  if (/^(BRK|BF)[ -]B$/.test(cleaned)) return cleaned.replace(/[ -]/, '.')
   if (/^[A-Z][A-Z0-9.-]{0,11}$/.test(cleaned)) return cleaned
   return undefined
 }

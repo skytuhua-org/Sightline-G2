@@ -126,6 +126,7 @@ const mockScript = String.raw`(() => {
       }
       if (method === 'textContainerUpgrade') return { m: 'patch', id: data.containerID, c: data.content }
       if (method === 'updateImageRawData') return { m: 'img', id: data.containerID }
+      if (method === 'shutDownPageContainer') return { m: method, exitMode: data.exitMode }
       return { m: method }
     } catch (error) { return { m: method + '-describe-error' } }
   }
@@ -738,7 +739,7 @@ try {
   await input('double_click')
   await waitFor(async () => {
     await collectProbes()
-    return probeLines.slice(mark).some(line => line.includes('"m":"shutDownPageContainer"'))
+    return probeLines.slice(mark).some(line => line.includes('"m":"shutDownPageContainer","exitMode":1'))
   }, 'system exit request from Home')
 
   await expectConsoleClean()

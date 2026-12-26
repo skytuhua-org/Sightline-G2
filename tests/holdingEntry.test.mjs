@@ -95,3 +95,45 @@ test('IBKR share classes chart and can be removed', () => {
   const current = { currency: 'USD', period: '2026-12-24', holdings: [row], net: 100 }
   assert.deepEqual(removeHolding(current, 'BF B').holdings, [])
 })
+
+test('adding shares never invents a market price or a zero P&L for unknown figures', () => {
+  const row = {
+    symbol: 'NVDA', name: 'NVIDIA', currency: 'USD', assetClass: 'STK', exchange: 'NASDAQ',
+    quantity: 100, price: null, value: 20000, average: 50, unrealized: 15000, realized: null
+  }
+  const other = { ...row, symbol: 'AMD', price: 10, value: 1000, average: null, unrealized: null }
+  const base = {
+    source: { broker: 'fidelity', label: 'Fidelity', kind: 'positions' }, currency: 'USD', period: '2026-12-24',
+    holdings: [row], net: 30000, daily: null, unrealized: 15000, realized: null, cash: 10000,
+    buyingPower: null, available: null, excess: null, margin: null
+  }
+  const buy = { symbol: 'NVDA', quantity: 1, price: 100 }
+
+  const fromValue = upsertHolding(base, buy)
+  assert.equal(fromValue.holdings[0].value, 20200)
+  assert.equal(fromValue.net, 30200)
+
+  const unknown = upsertHolding({ ...base, holdings: [{ ...row, value: null, unrealized: null }], unrealized: null }, buy)
+  assert.deepEqual([unknown.holdings[0].price, unknown.holdings[0].value, unknown.holdings[0].unrealized], [null, null, null])
+  assert.equal(unknown.net, 30100)
+
+  const partial = upsertHolding({ ...base, holdings: [row, other] }, buy)
+  assert.ok(Math.abs(partial.unrealized - 15100) < 0.01, 'the broker total moves by the change in this position')
+
+  const mapped = {
+    ...base, source: { broker: 'manual', label: 'Manually mapped positions', kind: 'positions' },
+    holdings: [{ ...row, price: 200 }, other]
+  }
+  const once = upsertHolding(mapped, buy)
+  const twice = upsertHolding(once, buy)
+  assert.equal(twice.holdings[0].price, 200)
+  assert.equal(twice.unrealized, null)
+  assert.equal(twice.source.label, 'Manually mapped positions')
+  assert.equal(removeHolding(twice, 'NVDA').unrealized, null)
+})
+
+test('share classes can be added and removed in any typed form', () => {
+  const portfolio = upsertHolding(undefined, { symbol: 'bf b', quantity: 1, price: 28 })
+  assert.equal(portfolio.holdings[0].symbol, 'BF.B')
+  assert.equal(removeHolding(portfolio, ' bf b '), undefined)
+})

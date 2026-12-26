@@ -5,6 +5,7 @@ import {
   deepgramListenUrl, parseSpokenNumber, parseVoiceHolding,
   setVoiceKey, startVoiceCapture, stopVoice, voiceEnabled
 } from '../src/voice.ts'
+import { createG2VoiceFlows } from '../src/g2Voice.ts'
 
 test('parseVoiceHolding extracts stock, quantity, and price from natural spoken phrases and number words', () => {
   assert.deepEqual(parseVoiceHolding('Add 10 shares of NVDA at 135.50'), {
@@ -53,6 +54,23 @@ test('parseVoiceHolding extracts stock, quantity, and price from natural spoken 
   assert.deepEqual(parseVoiceHolding('ten shares of Apple at one thirty five fifty'), {
     symbol: 'AAPL', quantity: 10, price: undefined
   })
+  for (const price of ['one thirty five point five', 'one thirty five point twenty five',
+    'one thirty five dollars and fifty cents', 'one thirty five dollars and five cents']) {
+    assert.deepEqual(parseVoiceHolding('ten shares of Apple at ' + price),
+      { symbol: 'AAPL', quantity: 10, price: undefined }, price)
+  }
+  assert.deepEqual(parseVoiceHolding('ten shares of Apple at a hundred dollars and fifty cents'), {
+    symbol: 'AAPL', quantity: 10, price: 100.5
+  })
+  assert.deepEqual(parseVoiceHolding('a hundred shares of Apple at 135 and 50 cents'), {
+    symbol: 'AAPL', quantity: 100, price: 135.5
+  })
+  assert.equal(parseSpokenNumber('one hundred oh five'), 105)
+  assert.equal(parseSpokenNumber('one thousand oh five'), 1005)
+  assert.equal(parseSpokenNumber('one hundred zero five'), 105)
+  assert.equal(parseSpokenNumber('zero point five'), 0.5)
+  assert.equal(parseSpokenNumber('two hundred thousand'), 200000)
+  assert.equal(parseSpokenNumber('one oh five'), undefined)
   assert.equal(parseSpokenNumber('one hundred and thirty five'), 135)
   assert.equal(parseSpokenNumber('two thousand five hundred twelve'), 2512)
   assert.equal(parseSpokenNumber('twenty five point five'), 25.5)
@@ -174,4 +192,38 @@ test('finishing before the Deepgram socket opens still sends the audio and close
   socket.onopen()
   assert.equal(await transcript, 'Palantir')
   assert.deepEqual(socket.sent, [new Uint8Array([1, 2]), JSON.stringify({ type: 'CloseStream' })])
+})
+
+test('interrupting a G2 capture leaves the Listening screen instead of stranding it', async t => {
+  const prevWS = globalThis.WebSocket
+  globalThis.WebSocket = class { readyState = 0; send() {} close() {} }
+  t.after(() => {
+    globalThis.WebSocket = prevWS
+    setVoiceKey('')
+  })
+  setVoiceKey('key')
+  let backs = 0
+  const titles = [], mic = []
+  const flows = createG2VoiceFlows({
+    getBridge: () => ({ audioControl: async open => { mic.push(open); return true }, onEvenHubEvent: () => () => {} }),
+    openMenu: panel => titles.push(panel.title),
+    goBack: () => { backs++ }
+  })
+  const settle = () => new Promise(resolve => setTimeout(resolve, 5))
+  flows.startVoiceSearch()
+  await settle()
+  assert.deepEqual(titles, ['Listening…'])
+  flows.interrupt()
+  flows.interrupt()
+  await settle()
+  assert.equal(backs, 1)
+  assert.deepEqual(mic, [true, false])
+
+  // Interrupted while the microphone is still opening: no late Listening screen, no open microphone.
+  flows.startVoiceSearch()
+  flows.interrupt()
+  await settle()
+  assert.equal(backs, 2)
+  assert.deepEqual(titles, ['Listening…'])
+  assert.deepEqual(mic, [true, false, true, false])
 })
