@@ -4,3 +4,4 @@ dist/
 *.zip
 .env
 .env.*
+*.ehpk.sha256

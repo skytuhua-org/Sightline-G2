@@ -1,42 +1,32 @@
 # Sightline G2 · Interactive Brokers
 
-The Node 24 backend uses an existing IBKR Client Portal Gateway brokerage session on the same computer. It makes HTTPS GET requests only for US contract IDs and historical prices. Sign in through IBKR. Sightline never needs IBKR credentials.
+Sightline supports Interactive Brokers most deeply, in two ways:
 
-## Local setup
+- **Activity Statement CSV** — a manual export you import once per update. Richest output: balances, NAV, realized and unrealized P&L.
+- **Flex Web Service sync** — a phone-only, read-only snapshot you can refresh without a desktop or a manual download.
 
-1. Use an existing eligible IBKR account with API market data access. Install Java and extract IBKR’s Client Portal Gateway. Keep it local on HTTPS port 5000. [IBKR setup and session initialization](https://www.interactivebrokers.com/docs/web-api/authentication/cpgw/installation-authentication)
-2. Configure a trusted certificate valid for `localhost`. The default gateway certificate may fail validation. See below if needed. [IBKR certificate FAQ](https://www.interactivebrokers.com/docs/web-api/authentication/cpgw/client-portal-gateway-faq)
-3. From the gateway folder run `bin\run.bat root\conf.yaml` on Windows or `bin/run.sh root/conf.yaml` on macOS/Linux. Keep the terminal open. In a browser on that computer, sign in at https://localhost:5000 and complete IBKR’s brokerage session initialization if required. Repeat when the session expires.
-4. Start Sightline in a second terminal from the extracted app folder with `node start.mjs --open`. If using a private CA or a self-signed localhost certificate, set `NODE_EXTRA_CA_CERTS` to its public PEM file **before** launching Node.
+Both are read-only reports. Sightline never takes your IBKR password, never trades, and cannot access your account beyond the report you provide.
 
-Windows PowerShell
+## Activity Statement CSV
 
-```powershell
-$env:NODE_EXTRA_CA_CERTS = 'C:\path\to\gateway-public.pem'
-node start.mjs --open
-```
+1. In IBKR Mobile or Client Portal, generate an **English, single-account** Activity Statement as CSV. Include these sections: **Net Asset Value**, **Open Positions** (Summary level), **Financial Instrument Information** and **Realized & Unrealized Performance Summary**. [IBKR Mobile statements](https://www.ibkrguides.com/iphone/statements.htm)
+2. In Sightline on your phone, choose **Portfolio → Import portfolio file** and pick the CSV, or paste its text under **Paste CSV text**.
+3. The portfolio reflects the statement period. Position summaries are required — if your export contains only lot-level rows the import fails with an explanation. Import a newer statement to update quantities and cost basis.
 
-macOS/Linux
+Financial Instrument Information supplies each stock's listing exchange, which decides which positions get charts and quotes. Statements in a non-USD base currency import fine, but account-level live estimates require a USD account.
 
-```sh
-NODE_EXTRA_CA_CERTS=/path/to/gateway-public.pem node start.mjs --open
-```
+## Phone-only IBKR snapshots
 
-### If the gateway needs a localhost certificate
+**Portfolio → Sync from IBKR Flex** requests a dated, read-only snapshot you can refresh without a running desktop. Prices and balances reflect the report date. For estimated intraday values on top of a snapshot see [Optional live US stock prices](README.md#optional-live-us-stock-prices).
 
-With a JDK installed, stop the gateway and run these commands inside its `root` directory. Use the same local keystore password at both key and keystore prompts.
+1. In IBKR Client Portal, open **Performance & Reports → Flex Queries**. Create an [Activity Flex Query](https://www.interactivebrokers.com/docs/web-api/flex-web-service/client-portal-configuration/create-a-flex-query) for one account. Choose XML, last business day, YYYYMMDD dates and no thousands separators.
+2. Under **Account Information** include Base Currency. Under **Equity Summary in Base** include Report Date, Total and Cash. Under **Open Positions** choose Summary and include Report Date, Level of Detail, Symbol, Currency, Asset Category, Position, Mark Price, Position Value, Cost Basis Price, FIFO P&L Unrealized, Listing Exchange and Description. Skip personal details, tax identifiers and account numbers — Sightline does not need them.
+3. Save the query and use its info icon to get the Query ID. [Enable Flex Web Service](https://www.interactivebrokers.com/docs/web-api/flex-web-service/client-portal-configuration/enable-and-create-access-token) and generate a token, choosing the shortest practical lifetime. Treat it as a secret: never share it, and never enter your IBKR password in Sightline.
+4. In Sightline, enter the Query ID and token and tap **Fetch snapshot**. The token is not saved — each refresh needs it again. A successful sync replaces the current portfolio on this device; like any import it is stored only if you have checked **Remember portfolio on this device**. **Clear portfolio** removes it.
+5. Some webviews block direct requests to IBKR. Sightline probes the endpoint without a token first and tells you before anything secret is sent. If blocked, run the query in Client Portal, save the XML in Files and use **Import portfolio file** — the same import accepts Flex XML and Activity Statement CSVs.
 
-```sh
-keytool -genkeypair -alias localhost -keystore sightline.jks -storetype JKS -keyalg RSA -keysize 2048 -validity 365 -dname "CN=localhost" -ext "SAN=dns:localhost,ip:127.0.0.1"
-keytool -exportcert -rfc -alias localhost -keystore sightline.jks -file gateway-public.pem
-```
+## Security notes
 
-Set `sslCert` to `sightline.jks` and `sslPwd` to the local keystore password in the gateway’s `root/conf.yaml`. Keep the keystore and configuration private. Trust the exported public certificate in the login browser and use that PEM in step 4. Restart the gateway. Renew the certificate before expiry.
+The [Flex Web Service](https://www.interactivebrokers.com/docs/web-api/flex-web-service/introduction) requires the token in HTTPS request URLs. For these requests Sightline contacts only IBKR (`ndcdyn.interactivebrokers.com`), disables redirects, caching, credentials and referrer leakage, and never persists the token. Because request URLs carry the token, avoid sharing network logs or screen recordings of a sync. If a token is exposed, revoke it in Client Portal and generate a new one.
 
-## Chart data
-
-The provider requests regular-session trades at 1m, 5m, 15m, 1h, 4h and 1D. When the market closes, the last available bars keep their timestamps. IBKR may supply delayed or frozen data. Check existing API permissions and the Market Data API agreement if history is unavailable.
-
-For integration, import `ibkrSymbols` and `ibkrHistory` from `./ibkr.mjs` in the local backend. Call `await ibkrHistory('SPY', 15)` with an exact listed ticker and numeric minutes. The result contains 2–48 OHLC bars in ascending Unix seconds. `delayed` is true for D/Y, false for R/Z, and null for unknown availability. Frozen bars can be old even when the delay flag is false. Run `node --test tests/ibkr.test.mjs` offline.
-
-[Contract lookup](https://www.interactivebrokers.com/docs/web-api/v1/endpoints/contract/security-stocks-by-symbol) · [Historical bars](https://www.interactivebrokers.com/docs/web-api/v1/endpoints/market-data/historical-market-data) · [Availability codes](https://www.interactivebrokers.com/docs/web-api/v1/endpoints/market-data/market-data-availability)
+Opening a chart, overview or movers afterwards can send eligible stock symbols — never the token or your balances — to the price providers. See the [privacy and data-flow table](README.md#privacy-and-data-flow).

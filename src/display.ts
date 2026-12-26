@@ -1,4 +1,8 @@
-import { createChart, CandlestickSeries, LineSeries, ColorType } from 'lightweight-charts'
+import {
+  createChart, createTextWatermark, CandlestickSeries, HistogramSeries, LineSeries, LineStyle,
+  ColorType, type IChartApi, type PriceFormatBuiltIn, type Time
+} from 'lightweight-charts'
+import { indicatorData, type Indicator } from './indicators.ts'
 import type { Candle } from './market.ts'
 
 export function canvas(width = 576, height = 288) {
@@ -23,6 +27,12 @@ function blank() {
   return context
 }
 
+// Keep the canvas for the phone preview and the original text for G2.
+const messages = new WeakMap<HTMLCanvasElement, { title: string, detail: string }>()
+export function messageText(frame: HTMLCanvasElement) {
+  return messages.get(frame)
+}
+
 export function message(title: string, detail: string) {
   const ctx = blank()
   ctx.textAlign = 'center'
@@ -31,83 +41,198 @@ export function message(title: string, detail: string) {
   ctx.font = '22px sans-serif'
   ctx.fillStyle = '#bbb'
   ctx.fillText(detail, 288, 165, 538)
+  messages.set(ctx.canvas, { title, detail })
   return ctx.canvas
 }
 
-export function chartFrame(data: Candle[], market: string, period: string, style: string, source: string) {
-  const ctx = blank()
+export function quote(data: Candle[], currency = 'USD', minutes = 0) {
   const last = data[data.length - 1]
-  const change = Number((100 * (last.close / last.open - 1)).toFixed(2))
+  const priorBar = data[data.length - 2]
+  const prior = priorBar?.close
+  const contiguous = !!priorBar && minutes < 1440 && Math.abs(last.time - priorBar.time - minutes * 60) <= 1
+  const reference = prior && Number.isFinite(prior) && prior > 0 && (minutes >= 1440 || contiguous) ? prior : last.open
+  const change = Number((100 * (last.close / reference - 1)).toFixed(2))
   const precision = last.close >= 10 ? 2 : last.close >= 1 ? 4 : 5
   const price = last.close.toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision })
-  ctx.font = 'bold 25px sans-serif'
-  ctx.fillText(market + '  ' + period, 7, 24, 184)
+  return {
+    price: (currency === 'USD' ? '$' : currency + ' ') + price,
+    percent: (change > 0 ? '+' : '') + change.toFixed(2) + '%',
+    change, precision
+  }
+}
+
+export function chartFrame(
+  data: Candle[], market: string, period: string, minutes: number, style: string, count: number, currency = 'USD',
+  indicator: Indicator = 'none'
+) {
+  const ctx = blank()
+  const { price, percent } = quote(data, currency, minutes)
+  ctx.font = 'bold 24px sans-serif'
+  ctx.fillText(market + '  ' + period, 7, 18, 224)
   ctx.font = 'bold 31px sans-serif'
   ctx.textAlign = 'right'
-  ctx.fillText('$' + price, 415, 24, 214)
+  ctx.fillText(price, 420, 18, 190)
   ctx.font = 'bold 24px sans-serif'
-  ctx.fillText((change > 0 ? '+' : '') + change.toFixed(2) + '%', 566, 24, 138)
+  ctx.fillText(percent, 566, 18, 138)
 
   // A real attached container lets Lightweight Charts measure fonts and pixel ratio.
   const container = document.createElement('div')
-  container.style.cssText = 'position:fixed;left:-2000px;top:0;width:576px;height:210px'
+  container.className = 'offscreen-chart'
   document.body.append(container)
-  const chart = createChart(container, {
-    width: 576, height: 210,
-    layout: { background: { type: ColorType.Solid, color: '#000' }, textColor: '#ccc', fontSize: 17, attributionLogo: false },
-    grid: { vertLines: { visible: false }, horzLines: { color: '#333' } },
-    timeScale: { visible: false },
-    rightPriceScale: { borderVisible: false, scaleMargins: { top: .12, bottom: .12 } },
-    handleScroll: false, handleScale: false
-  })
   try {
-    const priceFormat = { type: 'price' as const, precision, minMove: 10 ** -precision }
-    const common = { priceFormat, priceLineVisible: false, lastValueVisible: false }
-    if (style === 'line') {
-      const series = chart.addSeries(LineSeries, { ...common, color: '#fff', lineWidth: 3 })
-      series.setData(data.map(bar => ({ time: bar.time, value: bar.close })))
-    } else {
-      const series = chart.addSeries(CandlestickSeries, {
-        ...common, upColor: '#000', downColor: '#fff',
-        borderUpColor: '#fff', borderDownColor: '#fff', wickUpColor: '#fff', wickDownColor: '#fff'
-      })
-      series.setData(data)
+    const chart = plot(container, data, period, style, true, count, indicator, minutes)
+    try {
+      ctx.drawImage(chart.takeScreenshot(), 0, 36, 576, 252)
+    } finally {
+      chart.remove()
     }
-    chart.timeScale().fitContent()
-    ctx.drawImage(chart.takeScreenshot(), 0, 46, 576, 210)
   } finally {
-    chart.remove()
     container.remove()
   }
-  ctx.fillStyle = '#ccc'
-  ctx.font = '18px sans-serif'
-  ctx.textAlign = 'left'
-  ctx.fillText(source + '  /  ' + data.length + ' bars', 8, 273, 308)
-  ctx.textAlign = 'right'
-  const barTime = new Date(last.time * 1000).toISOString().slice(0, 16).replace('T', ' ')
-  ctx.fillText(barTime + ' UTC', 567, 273, 235)
   return ctx.canvas
 }
 
-// Normalize a dark or light chart to black background with 16 levels of green on G2.
-export function mirrorFrame(source: HTMLImageElement | HTMLVideoElement, note?: string, focus = 'full') {
-  const ctx = blank()
-  const width = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth
-  const height = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight
+export function plot(
+  container: HTMLElement, history: Candle[], period: string, style: string, glasses = false,
+  count = history.length, indicator: Indicator = 'none', minutes = 15
+) {
+  const { precision } = quote(history, 'USD', minutes)
+  const visibleSlice = history.slice(-count)
+  const seriesBars = glasses ? visibleSlice : history
+  const spanSeconds = visibleSlice.length > 1
+    ? Number(visibleSlice[visibleSlice.length - 1].time) - Number(visibleSlice[0].time)
+    : 0
+  const showDates = minutes >= 1440 || spanSeconds > 86400
+  const showYearMonth = minutes >= 43200 || spanSeconds > 180 * 86400
+
+  const chart = createChart(container, {
+    autoSize: !glasses,
+    layout: {
+      background: { type: ColorType.Solid, color: glasses ? '#000' : '#ffffff' },
+      textColor: glasses ? '#ddd' : '#64748b', fontSize: glasses ? 19 : 12, attributionLogo: false
+    },
+    grid: { vertLines: { visible: false }, horzLines: { color: glasses ? '#363636' : '#eff1f5' } },
+    timeScale: {
+      visible: !glasses,
+      borderVisible: false,
+      minBarSpacing: 0.5,
+      timeVisible: !showDates,
+      secondsVisible: false,
+      lockVisibleTimeRangeOnResize: true,
+      tickMarkFormatter: (time: Time) => {
+        const iso = new Date(Number(time) * 1000).toISOString()
+        if (showYearMonth) return iso.slice(0, 7)
+        return showDates ? iso.slice(5, 10) : iso.slice(11, 16)
+      }
+    },
+    rightPriceScale: { borderVisible: false, entireTextOnly: true, scaleMargins: { top: .06, bottom: .06 } },
+    handleScroll: !glasses,
+    handleScale: !glasses
+  })
+  try {
+    const priceFormat = { type: 'price' as const, precision, minMove: 10 ** -precision }
+    const dense = visibleSlice.length > 70
+    const up = glasses ? '#fff' : '#0b7a4f'
+    const down = glasses ? (dense ? '#787878' : '#fff') : '#d12f44'
+    const common = { priceFormat, priceLineVisible: true, priceLineColor: '#8491a6', lastValueVisible: false }
+    if (style === 'line') {
+      const series = chart.addSeries(LineSeries, { ...common, color: up, lineWidth: glasses ? (dense ? 2 : 3) : 2 })
+      series.setData(seriesBars.map(bar => ({ time: bar.time, value: bar.close })))
+    } else {
+      const series = chart.addSeries(CandlestickSeries, {
+        ...common,
+        borderVisible: !dense,
+        upColor: glasses ? (dense ? '#fff' : '#000') : up,
+        downColor: down,
+        borderUpColor: up,
+        borderDownColor: down,
+        wickUpColor: glasses && dense ? '#dcdcdc' : up,
+        wickDownColor: down
+      })
+      series.setData(seriesBars)
+    }
+    if (indicator !== 'none') {
+      addIndicator(chart, history, glasses ? count : history.length, indicator, priceFormat, glasses)
+    }
+    if (!glasses && history.length > count) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: history.length - count - 0.5,
+        to: history.length - 0.5
+      })
+    } else {
+      chart.timeScale().fitContent()
+    }
+    return chart
+  } catch (error) {
+    chart.remove()
+    throw error
+  }
+}
+
+function addIndicator(
+  chart: IChartApi, history: Candle[], count: number, indicator: Indicator,
+  priceFormat: PriceFormatBuiltIn, glasses: boolean
+) {
+  const { label, points } = indicatorData(history, indicator, count, priceFormat.precision)
+  const color = glasses ? '#ccc' : '#7042bf'
+  chart.priceScale('right').applyOptions({ scaleMargins: { top: glasses ? .16 : .12, bottom: .06 } })
+  createTextWatermark(chart.panes()[0], {
+    horzAlign: 'left', vertAlign: 'top',
+    lines: [{ text: label, color, fontSize: glasses ? 20 : 14, fontStyle: 'bold' }]
+  })
+  if (!points.length) return
+
+  const options = { color, priceLineVisible: false, lastValueVisible: false }
+  if (indicator === 'sma') {
+    chart.addSeries(LineSeries, {
+      ...options, priceFormat, lineWidth: 2, lineStyle: LineStyle.Dashed
+    }).setData(points)
+  } else if (indicator === 'rsi') {
+    const series = chart.addSeries(LineSeries, {
+      ...options, lineWidth: 2, priceFormat: { type: 'price', precision: 0, minMove: 1 },
+      autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } })
+    }, 1)
+    series.setData(points)
+    for (const price of [30, 70]) {
+      series.createPriceLine({
+        price, color: glasses ? '#888' : '#9386ae', lineWidth: 1,
+        lineStyle: LineStyle.Dashed, axisLabelVisible: false
+      })
+    }
+  } else if (indicator === 'volume') {
+    chart.addSeries(HistogramSeries, {
+      ...options, priceFormat: { type: 'volume' }
+    }, 1).setData(points)
+  }
+  if (chart.panes().length > 1) chart.panes()[0].setStretchFactor(3)
+}
+
+// A 576×288 snapshot never needs more than these bounds. The pixel cap also
+// covers extreme aspect ratios before canvas or glasses bitmap memory is allocated.
+const maximumSnapshotDimension = 4096
+const maximumSnapshotPixels = 8_000_000
+
+function validateSnapshotDimensions(width: number, height: number) {
   if (!width || !height) throw Error('Empty image')
+  if (width > maximumSnapshotDimension || height > maximumSnapshotDimension || width * height > maximumSnapshotPixels) {
+    throw Error('Snapshot image dimensions are too large.')
+  }
+}
+
+// Normalize a dark or light chart to black background with 16 levels of green on G2.
+export function snapshotFrame(source: HTMLImageElement, note: string) {
+  const width = source.naturalWidth
+  const height = source.naturalHeight
+  validateSnapshotDimensions(width, height)
+  const ctx = blank()
   const areaHeight = note ? 256 : 288
-  const zoom = focus === 'full' ? 1 : 2
-  const scale = Math.min(576 / width, areaHeight / height) * zoom
+  const scale = Math.min(576 / width, areaHeight / height)
   const w = Math.max(1, Math.min(576, Math.round(width * scale)))
   const h = Math.max(1, Math.min(areaHeight, Math.round(height * scale)))
-  const cropWidth = Math.min(width, w / scale)
-  const cropHeight = Math.min(height, h / scale)
-  const left = (width - cropWidth) * (focus === 'right' || focus === 'bottom' ? 1 : .5)
-  const top = (height - cropHeight) * (focus === 'bottom' ? 1 : .5)
   const x = Math.floor((576 - w) / 2)
   const y = Math.floor((areaHeight - h) / 2)
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(source, left, top, cropWidth, cropHeight, x, y, w, h)
+  ctx.drawImage(source, x, y, w, h)
   const image = ctx.getImageData(x, y, w, h)
   const pixels = image.data
   let total = 0
@@ -140,8 +265,16 @@ export function preview(target: HTMLCanvasElement, source: HTMLCanvasElement) {
 
 export async function decode(source: Blob | string) {
   const img = new Image()
+  const loaded = new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve()
+    img.onerror = () => reject(Error('Image decoding failed'))
+  })
   img.src = typeof source === 'string' ? source : URL.createObjectURL(source)
   try {
+    // Dimensions are available at load time. Check them before decode() asks the
+    // browser for a full-resolution bitmap, then decode only bounded images.
+    await loaded
+    validateSnapshotDimensions(img.naturalWidth, img.naturalHeight)
     await img.decode()
     return img
   } finally {
