@@ -134,7 +134,7 @@ function tidy(text: string) {
 // Turn every number in the phrase into digits: "one hundred dollars and five cents" becomes "100.05".
 function digitize(text: string) {
   const plain = tidy(text).replace(/\s+/g, ' ')
-    .replace(/\b(?:per|a|each)(?: ;)* share\b ?/gi, '')
+    .replace(/\b(?:per|a|each)(?: ;)* share\b(?! of\b)/gi, 'pershare')
     // In "quantity, 10" the comma belongs to the label.
     .replace(/\b(quantity|qty|shares?|shs?|units?|price|is|at)(?: ;)+/gi, '$1')
     // Decimals are read digit by digit, so "point oh five" must keep its zero.
@@ -151,6 +151,12 @@ function digitize(text: string) {
     .replace(/(^|\b(?:at|for|price|is|of) )(\d{1,2}) cents?\b/gi, (_, before, cents) => before + '0.' + cents.padStart(2, '0'))
     // "135 dollars" is a price wherever it is said, never a share count.
     .replace(/(^|[^\d.$])(\d+(?:\.\d+)?) dollars?\b/gi, (_, before, amount) => before + '$' + amount)
+    // "135 per share" is a price too. In "price per share 135" the words add nothing.
+    .replace(/\bpershare(?: ;)* (?=\$)/gi, '; ')
+    // "10, per share 135" could go either way unless a "$" or "shares" settles it.
+    .replace(/(^|[^\d.$])(\d+(?:\.\d+)?)(?: ;)+ pershare(?: ;)* (?=\d+(?:\.\d+)?(?![\d.]| (?:; )?(?:shares?|shs?|units?)\b))/gi, '$1$2 ? ')
+    .replace(/(^|[^\d.$])\$?(\d+(?:\.\d+)?)(?: ;)* pershare\b(?! (?:price|cost|average))/gi, (_, before, amount) => before + '$' + amount + ' ;')
+    .replace(/ ?\bpershare\b(?: ;)*/gi, '')
 }
 
 // A holding is saved from what was heard, so a number with anything left over is asked for, not guessed.

@@ -302,9 +302,12 @@ test('a spoken price is read exactly or asked for, never misread', () => {
   // Punctuation after a label belongs to the label, and "per share" is about the price.
   for (const phrase of ['Apple. Quantity, 10. Price per share 135.', 'Apple, number of shares, 10, price per share, 135',
     'Apple. Price, 135. Quantity, 10.', 'Apple. Price, 135. Shares, 10.', 'Price of Apple, 135. Quantity: 10',
-    'Apple 10 shares, share price, 135', 'Apple at 135 10 shares', 'Apple, price is, 135, quantity is, 10']) {
+    '135 per share, 10 Apple', '135 a share 10 Apple', 'Apple 135 per share 10', 'Apple 10, per share $135', 'Apple $135, per share, 10', 'Apple 135, per share, 10 shares', 'Apple, 135 dollars per share, 10.',
+    '135 per share 10 shares of Apple', 'Apple at $135 a share 10', 'Apple 10 shares, share price, 135', 'Apple at 135 10 shares', 'Apple, price is, 135, quantity is, 10']) {
     assert.deepEqual(parseVoiceHolding(phrase), { symbol: 'AAPL', quantity: 10, price: 135 }, phrase)
   }
+  assert.equal(parseVoiceHolding('Apple 10, per share 135').price, undefined)
+  assert.deepEqual(parseVoiceHolding('135 per share, 10.'), { symbol: undefined, quantity: 10, price: 135 })
   assert.deepEqual(parseVoiceHolding('Share price, 135.'), { symbol: undefined, quantity: undefined, price: 135 })
   assert.equal(parseVoiceHolding('one thirty five shares, 20').quantity, undefined)
   assert.deepEqual(parseVoiceHolding('Apple 135 dollars'), { symbol: 'AAPL', quantity: undefined, price: 135 })
