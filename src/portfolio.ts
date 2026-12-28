@@ -15,7 +15,7 @@ import {
 } from './portfolioImport.ts'
 
 type Metric = [string, Amount, boolean?]
-type Render = (frame: HTMLCanvasElement, status: string, stats?: MenuPage) => void
+type Render = (frame: () => HTMLCanvasElement, status: string, stats?: MenuPage) => void
 export type Selection = { holding: Holding, fromMovers?: boolean }
 export const flexSyncDeadlineMs = 90_000
 const el = (id: string) => document.getElementById(id)!
@@ -31,13 +31,13 @@ function format([label, value, signed]: Metric) {
 
 function metrics(data: Portfolio): Metric[] {
   const items: Metric[] = [
-    ['Net liquidation', data.net], ['Daily P&L', data.daily, true],
+    [data.source?.broker === 'default' ? 'Total value' : 'Net liquidation', data.net], ['Daily P&L', data.daily, true],
     ['Unrealized P&L', data.unrealized, true], ['Realized P&L', data.realized, true],
     ['Cash', data.cash], ['Buying power', data.buyingPower], ['Available', data.available],
     ['Excess liquidity', data.excess], ['Maint. margin', data.margin]
   ]
   if (data.coverage) {
-    for (const item of items) item[0] = (['Net liquidation', 'Daily P&L', 'Unrealized P&L'].includes(item[0]) ? 'Est. ' : 'Report ') + item[0]
+    for (const item of items) item[0] = (['Net liquidation', 'Total value', 'Daily P&L', 'Unrealized P&L'].includes(item[0]) ? 'Est. ' : 'Report ') + item[0]
   }
   return items.filter(item => item[1] !== null)
 }
@@ -53,7 +53,7 @@ function position(row: Holding): Metric[] {
 
 function cell(metric: Metric) {
   const box = document.createElement('div')
-  if (metric[0] === 'Net liquidation') box.className = 'net'
+  if (/^(Net liquidation|Total value)$/.test(metric[0])) box.className = 'net'
   const label = document.createElement('span')
   label.textContent = metric[0]
   const value = document.createElement('strong')
@@ -121,7 +121,7 @@ export function portfolio(
   let current: Portfolio | undefined
   let statement: Portfolio | undefined
   let renderedBalancesKey: string | undefined
-  let renderedPositionsKey: string | undefined
+  let rowKeys: string[] = []
   let storageNotice = ''
   let importError = ''
   const defaults = defaultPortfolio(() => refresh())
@@ -145,7 +145,11 @@ export function portfolio(
     }
     let text: string | null = null
     try {
-      if (remember.checked && statement) text = JSON.stringify(portfolioForStorage(statement))
+      if (remember.checked && statement) {
+        const clean = portfolioForStorage(statement)
+        if (clean.holdings.length < statement.holdings.length) storageNotice = 'Some positions could not be saved.'
+        text = JSON.stringify(clean)
+      }
     } catch { failed() }
     save(portfolioKey, text, failed)
   }
@@ -289,7 +293,73 @@ export function portfolio(
         footer: [current.period, current.holdings.length || pages > 1 ? 'Swipe to browse' : 'Tap for Home'].filter(Boolean).join('   ·   ')
       }
     }
-    render(frame(current, page), status, stats)
+    const data = current
+    render(() => frame(data, page), status, stats)
+  }
+
+  function positionRow(data: Portfolio, row: Holding, index: number) {
+    const section = document.createElement('div')
+    section.className = 'position'
+    const details = document.createElement('details')
+    details.id = 'position-' + index
+    const summary = document.createElement('summary')
+    const title = document.createElement('strong')
+    title.textContent = row.symbol
+    const subtitle = document.createElement('span')
+    subtitle.textContent = format(['Quantity', row.quantity]) + ' × ' + format(['Price', row.price]) + ' ' + row.currency
+    const name = document.createElement('div')
+    name.append(title, subtitle)
+    const value = document.createElement('div')
+    const total = document.createElement('strong')
+    total.textContent = format(['Value', row.value])
+    const change = document.createElement('span')
+    const moved = statement ? row.unrealized : row.daily ?? null
+    change.textContent = format(['Unrealized', moved, true])
+    change.setAttribute('aria-label', (statement ? 'Unrealized P&L ' : 'Day change ') + change.textContent)
+    if (moved) change.className = moved > 0 ? 'gain' : 'loss'
+    value.append(total, change)
+    summary.append(name, value)
+    const info = document.createElement('p')
+    if (data.coverage) subtitle.textContent += row.quoteTime ? ' · ' + new Date(row.quoteTime).toLocaleTimeString() : ' · Report'
+    info.textContent = [row.name, row.exchange, row.currency].filter(Boolean).join(' · ')
+    const stats = document.createElement('div')
+    stats.className = 'stats'
+    stats.append(...position(row).filter(item => item[1] !== null).map(cell))
+    details.append(summary, info, stats)
+    if (data.source?.broker === 'manual' || /\+ manual$/.test(data.source?.label ?? '')) {
+      const removeBtn = document.createElement('button')
+      removeBtn.type = 'button'
+      removeBtn.className = 'remove-holding'
+      removeBtn.textContent = 'Remove position'
+      removeBtn.setAttribute('aria-label', 'Remove ' + row.symbol + ' from holdings')
+      removeBtn.onclick = () => {
+        if (!statement) return
+        const next = removeHolding(statement, row.symbol, index)
+        if (next) replaceStatement(next)
+        else clearPortfolioState()
+      }
+      details.append(removeBtn)
+    }
+    const action = document.createElement('button')
+    action.textContent = hasUSChart(row) ? 'Chart' : 'No chart'
+    action.setAttribute('aria-label', action.textContent + ' for ' + row.symbol)
+    action.disabled = !hasUSChart(row)
+    action.onclick = () => {
+      open({ holding: row })
+    }
+    section.append(details, action)
+    return section
+  }
+
+  function replaceRow(data: Portfolio, index: number) {
+    const old = positions.children[index] as HTMLElement
+    const next = positionRow(data, data.holdings[index], index)
+    const controls = (row: HTMLElement) => Array.from(row.querySelectorAll<HTMLElement>('summary, button'))
+    const focused = controls(old).indexOf(document.activeElement as HTMLElement)
+    next.querySelector('details')!.open = old.querySelector('details')!.open
+    next.hidden = old.hidden
+    old.replaceWith(next)
+    controls(next)[focused]?.focus()
   }
 
   function show(data: Portfolio) {
@@ -306,77 +376,14 @@ export function portfolio(
     el('positionsTitle').hidden = false
     filterLabel.hidden = data.holdings.length < 5
     if (filterLabel.hidden) filter.value = ''
-    const positionsKey = JSON.stringify([data.coverage, data.holdings])
-    const activeElement = document.activeElement as HTMLElement | null
-    const focusedPosition = positionsKey !== renderedPositionsKey && activeElement && positions.contains(activeElement)
-      ? {
-          symbol: activeElement.closest('.position')?.querySelector('summary strong')?.textContent,
-          control: activeElement.tagName === 'BUTTON' ? 'button' : 'summary'
-        }
-      : undefined
-    const expanded = positionsKey === renderedPositionsKey ? new Set<string>() :
-      new Set(Array.from(positions.querySelectorAll('details[open]'), item => item.id))
-    if (positionsKey !== renderedPositionsKey) positions.replaceChildren(...data.holdings.map((row, index) => {
-      const section = document.createElement('div')
-      section.className = 'position'
-      const details = document.createElement('details')
-      details.id = 'position-' + index
-      details.open = expanded.has(details.id)
-      const summary = document.createElement('summary')
-      const title = document.createElement('strong')
-      title.textContent = row.symbol
-      const subtitle = document.createElement('span')
-      subtitle.textContent = format(['Quantity', row.quantity]) + ' × ' + format(['Price', row.price]) + ' ' + row.currency
-      const name = document.createElement('div')
-      name.append(title, subtitle)
-      const value = document.createElement('div')
-      const total = document.createElement('strong')
-      total.textContent = format(['Value', row.value])
-      const change = document.createElement('span')
-      const moved = statement ? row.unrealized : row.daily ?? null
-      change.textContent = format(['Unrealized', moved, true])
-      change.setAttribute('aria-label', (statement ? 'Unrealized P&L ' : 'Day change ') + change.textContent)
-      if (moved) change.className = moved > 0 ? 'gain' : 'loss'
-      value.append(total, change)
-      summary.append(name, value)
-      const info = document.createElement('p')
-      if (data.coverage) subtitle.textContent += row.quoteTime ? ' · ' + new Date(row.quoteTime).toLocaleTimeString() : ' · Report'
-      info.textContent = [row.name, row.exchange, row.currency].filter(Boolean).join(' · ')
-      const stats = document.createElement('div')
-      stats.className = 'stats'
-      stats.append(...position(row).filter(item => item[1] !== null).map(cell))
-      details.append(summary, info, stats)
-      if (data.source?.broker === 'manual' || /\+ manual$/.test(data.source?.label ?? '')) {
-        const removeBtn = document.createElement('button')
-        removeBtn.type = 'button'
-        removeBtn.className = 'remove-holding'
-        removeBtn.textContent = 'Remove position'
-        removeBtn.setAttribute('aria-label', 'Remove ' + row.symbol + ' from holdings')
-        removeBtn.onclick = () => {
-          if (!statement) return
-          const next = removeHolding(statement, row.symbol)
-          if (next) replaceStatement(next)
-          else clearPortfolioState()
-        }
-        details.append(removeBtn)
-      }
-      const action = document.createElement('button')
-      action.textContent = hasUSChart(row) ? 'Chart' : 'No chart'
-      action.setAttribute('aria-label', action.textContent + ' for ' + row.symbol)
-      action.disabled = !hasUSChart(row)
-      action.onclick = () => {
-        open({ holding: row })
-      }
-      section.append(details, action)
-      return section
-    }))
-    if (positionsKey !== renderedPositionsKey && focusedPosition?.symbol) {
-      const row = Array.from(positions.querySelectorAll('.position')).find(candidate =>
-        candidate.querySelector('summary strong')?.textContent === focusedPosition.symbol)
-      const target = row?.querySelector(focusedPosition.control === 'button' ? 'button' : 'summary')
-      if (target instanceof HTMLElement) target.focus()
+    // Live prices land here every two seconds, so only the rows that changed are replaced.
+    const keys = data.holdings.map(row => JSON.stringify([row, !!data.coverage]))
+    if (positions.children.length !== keys.length) {
+      positions.replaceChildren(...data.holdings.map((row, index) => positionRow(data, row, index)))
+    } else {
+      keys.forEach((key, index) => { if (key !== rowKeys[index]) replaceRow(data, index) })
     }
-    if (positionsKey !== renderedPositionsKey) renderedPositionsKey = positionsKey
+    rowKeys = keys
     filterPositions()
     draw()
   }
@@ -384,7 +391,7 @@ export function portfolio(
   function clear() {
     current = undefined
     renderedBalancesKey = undefined
-    renderedPositionsKey = undefined
+    rowKeys = []
     el('positions').replaceChildren()
     el('balances').replaceChildren()
     el('positionsTitle').hidden = true

@@ -98,7 +98,8 @@ function cleanSource(input: unknown): PortfolioSource {
 function cleanHolding(input: unknown): Holding {
   if (!plainObject(input)) throw Error('Malformed holding.')
   const symbol = text(field(input, 'symbol'), 128, true)
-  const name = text(field(input, 'name'), 512, true)
+  const rawName = field(input, 'name')
+  const name = text(typeof rawName === 'string' ? rawName.replace(/\s+/g, ' ') : rawName, 512, true)
   const currency = text(field(input, 'currency'), 3, false)
   if (currency && !/^[A-Z]{3}$/.test(currency)) throw Error('Malformed currency.')
   const quantityValue = field(input, 'quantity')
@@ -107,7 +108,7 @@ function cleanHolding(input: unknown): Holding {
   }
   const price = amount(field(input, 'price'), true)
   const value = amount(field(input, 'value'))
-  const average = amount(field(input, 'average'), true)
+  const average = amount(field(input, 'average')) // IBKR can report a small negative cost on a short option.
   const unrealized = amount(field(input, 'unrealized'))
   const realized = amount(field(input, 'realized'))
   const holding: Holding = { symbol, name, currency, quantity: quantityValue, price, value, average, unrealized, realized }

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { AudioInputSource } from '@evenrealities/even_hub_sdk'
 import {
-  deepgramListenUrl, parseSpokenNumber, parseVoiceHolding,
+  deepgramListenUrl, hasUnknownWords, parseSpokenNumber, parseVoiceHolding,
   setVoiceKey, startVoiceCapture, stopVoice, voiceEnabled
 } from '../src/voice.ts'
 import { createG2VoiceFlows } from '../src/g2Voice.ts'
@@ -423,4 +423,115 @@ test('cancelling while recognizing ignores the late result, and a bare number fi
   await settle()
   assert.deepEqual(menu.panel.rows[1], ['Price', '$200.50'])
   flows.stop()
+})
+
+test('a price written like a time is asked for, not read as two numbers', () => {
+  assert.deepEqual(parseVoiceHolding('10 shares of Apple at 1:35'), { symbol: 'AAPL', quantity: 10, price: undefined })
+  assert.deepEqual(parseVoiceHolding('Apple at 1:35'), { symbol: 'AAPL', quantity: undefined, price: undefined })
+  assert.equal(parseSpokenNumber('1:35'), undefined)
+})
+
+test('a name the app does not know is noticed', () => {
+  assert.equal(hasUnknownWords('Add 10 shares of Rigetti at 12'), true)
+  for (const phrase of ['10 shares at one hundred and thirty five dollars', '135.50', 'Add 10 more at $12.', 'quantity, ten']) {
+    assert.equal(hasUnknownWords(phrase), false, phrase)
+  }
+})
+
+function voiceHost(t, audioControl) {
+  const previous = globalThis.WebSocket
+  const host = { mic: [], sockets: [] }
+  globalThis.WebSocket = class {
+    readyState = 1
+    constructor() { host.sockets.push(this) }
+    send() {}
+    close() { this.readyState = 3 }
+  }
+  t.after(() => {
+    stopVoice()
+    globalThis.WebSocket = previous
+    setVoiceKey('')
+  })
+  setVoiceKey('key')
+  host.bridge = {
+    onEvenHubEvent: listener => { host.speak = () => listener({ audioEvent: { audioPcm: new Uint8Array([1, 2]) } }); return () => {} },
+    audioControl: open => { host.mic.push(open); return audioControl(open, host.mic.length) }
+  }
+  host.say = (transcript, socket = host.sockets.at(-1)) =>
+    socket.onmessage({ data: JSON.stringify({ is_final: true, channel: { alternatives: [{ transcript }] } }) })
+  return host
+}
+
+test('a connection lost while speaking is an error, not a finished phrase', async t => {
+  const host = voiceHost(t, async () => true)
+  const session = await startVoiceCapture({ bridge: host.bridge, source: 'glasses' })
+  host.sockets[0].onopen()
+  host.speak()
+  host.say('Add 10 shares of Apple at 100')
+  host.sockets[0].onclose({ code: 1006 })
+  await assert.rejects(session.finish(), /connection was lost/i)
+  assert.equal(host.mic.at(-1), false)
+})
+
+test('a microphone that opens late after a newer one failed is closed again', async t => {
+  const opens = []
+  const host = voiceHost(t, open => open ? new Promise(resolve => opens.push(resolve)) : Promise.resolve(true))
+  const first = startVoiceCapture({ bridge: host.bridge, source: 'glasses' })
+  const second = startVoiceCapture({ bridge: host.bridge, source: 'glasses' })
+  opens[1](false)
+  await assert.rejects(second, /Microphone unavailable/)
+  opens[0](true)
+  await assert.rejects(first, /cancelled/)
+  assert.deepEqual(host.mic, [true, true, false])
+})
+
+test('a host that never confirms closing the microphone does not hold up the result', async t => {
+  const host = voiceHost(t, open => open ? Promise.resolve(true) : new Promise(() => {}))
+  const session = await startVoiceCapture({ bridge: host.bridge, source: 'glasses' })
+  host.sockets[0].onopen()
+  host.speak()
+  host.say('Apple')
+  const result = session.finish()
+  await new Promise(resolve => setImmediate(resolve))
+  host.sockets[0].onclose({ code: 1000 })
+  assert.equal(await result, 'Apple')
+})
+
+test('whoever started a capture hears about it being cancelled elsewhere', async t => {
+  const host = voiceHost(t, async () => true)
+  let cancelled = 0
+  await startVoiceCapture({ bridge: host.bridge, source: 'glasses', onCancel: () => { cancelled++ } })
+  stopVoice()
+  stopVoice()
+  assert.equal(cancelled, 1)
+})
+
+test('G2 voice holdings accept corrections and stop after a phrase that adds nothing', async t => {
+  const host = voiceHost(t, async () => true)
+  let menu
+  const flows = createG2VoiceFlows({
+    getBridge: () => host.bridge, openMenu: (panel, choices) => { menu = { panel, choices } }, goBack() {}
+  })
+  const settle = () => new Promise(resolve => setTimeout(resolve, 5))
+  async function speak(phrase) {
+    await settle()
+    host.sockets.at(-1).onopen()
+    host.speak()
+    menu.choices[0][1]()
+    await settle()
+    host.say(phrase)
+    host.sockets.at(-1).onclose({ code: 1000 })
+    await settle()
+  }
+  flows.startVoiceHolding()
+  await speak('10 shares of Apple')
+  assert.equal(menu.panel.title, 'Listening…')
+  await speak('Microsoft 20 shares at 400')
+  assert.equal(menu.panel.title, 'MSFT')
+  assert.deepEqual(menu.panel.rows.slice(0, 2), [['Quantity', '20'], ['Price', '$400.00']])
+
+  flows.startVoiceHolding({ symbol: 'AAPL', quantity: 10 })
+  await speak('so what are we having for dinner')
+  assert.equal(menu.panel.title, 'Try again')
+  assert.equal(host.mic.at(-1), false, 'the microphone stays closed until asked for')
 })

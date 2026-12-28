@@ -24,7 +24,7 @@ async function readAll() {
   const bridge = await waitForEvenAppBridge()
   const values = new Map<string, string | null>()
   const missing: string[] = []
-  for (const key of [portfolioKey, rememberKey, favoritesKey, alertsKey, chartKey]) {
+  await Promise.all([portfolioKey, rememberKey, favoritesKey, alertsKey, chartKey].map(async key => {
     let local: string | null = null
     let newer = false
     try {
@@ -37,7 +37,7 @@ async function readAll() {
       values.set(key, local)
       if (local !== null || newer) missing.push(key)
     }
-  }
+  }))
   return { bridge, values, missing }
 }
 

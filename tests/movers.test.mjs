@@ -308,3 +308,52 @@ test('pausing movers aborts in-flight work without wiping content and restart re
   await flushView()
   assert.deepEqual(list.children, rendered, 'resume with unchanged cached rows must not rebuild phone DOM')
 })
+
+test('movers resumes a later batch that was interrupted by hiding the phone', async t => {
+  const { view, list, pages } = moversHarness(t)
+  const portfolio = { period: 'May 5, 2025', holdings: Array.from({ length: 11 }, (_, i) => ({ ...stock, symbol: 'A' + i })) }
+  t.mock.method(globalThis, 'fetch', (url, { signal }) => {
+    const symbol = new URL(url).pathname.split('/').at(-2)
+    if (symbol !== 'A10') return Promise.resolve(history(symbol, 120))
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+  })
+  view.start(portfolio)
+  await flushView()
+  pages.at(-1).choices.at(-1)[1]()
+  await flushView()
+  assert.equal(list.textContent, 'Checking daily prices…')
+  view.pause()
+  await flushView()
+  const drawn = pages.length
+  view.start(portfolio)
+  await flushView()
+  assert.equal(pages.length, drawn + 1, 'the rows and the retry button come back')
+})
+
+test('a stock that failed once is checked again with the next batch', async t => {
+  const holdings = Array.from({ length: 12 }, (_, i) => ({ ...stock, symbol: 'B' + i }))
+  let failing = true
+  t.mock.method(globalThis, 'fetch', async url => {
+    const symbol = new URL(url).pathname.split('/').at(-2)
+    if (failing && symbol === 'B1') return new Response('', { status: 429 })
+    return history(symbol, 110)
+  })
+  const portfolio = { period: 'May 5, 2025', holdings }
+  const first = await loadMovers(portfolio, signal)
+  assert.equal(first.rows.length, 9)
+  assert.equal(first.more, true)
+  failing = false
+  const second = await loadMovers(portfolio, signal, first)
+  assert.equal(second.rows.length, 12)
+  assert.equal(second.more, false)
+})
+
+test('a typed-in purchase price is not used as the starting market price', async t => {
+  const bought = { symbol: 'AAPL', usListing: true, currency: 'USD', quantity: 1, price: 50, average: 50, value: 50, unrealized: 0 }
+  t.mock.method(globalThis, 'fetch', async url => history(new URL(url).pathname.split('/').at(-2), 102.3))
+  for (const broker of ['manual', 'ibkr']) {
+    const { rows } = await loadMovers({ period: 'May 5, 2025', source: { broker }, holdings: [bought] }, signal)
+    assert.equal(rows[0].price, 93, 'the last close on or before the start date')
+    assert.equal(Math.round(rows[0].percent), 10)
+  }
+})

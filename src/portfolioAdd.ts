@@ -1,10 +1,10 @@
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { bindStockAutocomplete } from './autocomplete.ts'
 import type { HoldingInput } from './holdingEntry.ts'
-import { findMarket } from './search.ts'
+import { findMarket, typedSymbol } from './search.ts'
 import { fetchStockQuote, lookupStockEntry, normalizeTicker } from './stocks.ts'
 import {
-  mentionsQuantity, parseSpokenNumber, parseVoiceHolding, setVoiceKey,
+  hasUnknownWords, mentionsQuantity, parseSpokenNumber, parseVoiceHolding, setVoiceKey,
   startVoiceCapture, stopVoice, voiceEnabled, type VoiceCaptureSession
 } from './voice.ts'
 
@@ -43,7 +43,6 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
     }
   }
 
-  let rememberedFinnhub = ''
   function configureVoice(raw: string) {
     setVoiceKey(raw)
     voiceKeyInput!.value = ''
@@ -58,8 +57,7 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
   connectVoiceBtn.onclick = () => {
     const candidate = voiceKeyInput.value.trim()
     if (!candidate) return voiceKeyInput.focus()
-    rememberedFinnhub = options.getFinnhubKey()
-    if (candidate === options.getFlexToken().trim() || (rememberedFinnhub && candidate === rememberedFinnhub)) {
+    if (candidate === options.getFlexToken().trim() || candidate === options.getFinnhubKey()) {
       voiceKeyStatus.hidden = false
       voiceKeyStatus.textContent = 'Enter your Deepgram API key, not your IBKR or Finnhub token.'
       return voiceKeyInput.focus()
@@ -80,13 +78,35 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
     voiceKeyInput!.focus()
   }
 
+  // A price filled in from a chart belongs to that stock only.
+  let filled = { symbol: '', price: '' }
+  function dropOtherPrice(symbol: string) {
+    if (filled.symbol && filled.symbol !== symbol && priceInput!.value === filled.price) priceInput!.value = ''
+  }
+
   const autocomplete = bindStockAutocomplete(symbolInput, suggestions, entry => {
     symbolInput.value = entry.symbol
+    dropOtherPrice(entry.symbol)
     holdingStatus.textContent = ''
     qtyInput.focus()
   })
 
+  let submitting = false
   async function resolveAndSubmit() {
+    // A second tap while a ticker is being verified must not add the shares twice.
+    if (submitting) return false
+    submitting = true
+    try {
+      return await submit()
+    } catch (error) {
+      holdingStatus!.textContent = error instanceof Error ? error.message : 'Could not add this position.'
+      return false
+    } finally {
+      submitting = false
+    }
+  }
+
+  async function submit() {
     const rawSym = symbolInput!.value.trim()
     let symbol = findMarket(rawSym) ?? normalizeTicker(rawSym)
     if (!symbol) {
@@ -100,6 +120,7 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
       qtyInput!.focus()
       return false
     }
+    dropOtherPrice(symbol)
     const price = Number(priceInput!.value)
     if (!Number.isFinite(price) || price <= 0) {
       holdingStatus!.textContent = `Enter a positive USD price for ${symbol}.`
@@ -132,8 +153,7 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
       if (event.key === 'Enter') {
         event.preventDefault()
         if (field === symbolInput) {
-          const top = autocomplete.firstMatch()
-          if (top && !findMarket(symbolInput.value)) symbolInput.value = top.symbol
+          symbolInput.value = typedSymbol(symbolInput.value, autocomplete.firstMatch()) ?? symbolInput.value
           autocomplete.hide()
           if (!qtyInput.value) return qtyInput.focus()
         }
@@ -143,10 +163,18 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
   }
 
   let activeVoice: VoiceCaptureSession | undefined
+  let visit = 0
 
   async function applySpokenHolding(transcript: string) {
     const parsed = parseVoiceHolding(transcript)
-    if (parsed.symbol) symbolInput!.value = parsed.symbol
+    if (parsed.symbol) {
+      symbolInput!.value = parsed.symbol
+      dropOtherPrice(parsed.symbol)
+    } else if (symbolInput!.value.trim() && hasUnknownWords(transcript)) {
+      holdingStatus!.textContent = `Heard “${transcript}” · Stock not recognized. Type its name or ticker.`
+      symbolInput!.focus()
+      return
+    }
 
     const hadQty = qtyInput!.value.trim() !== ''
     const hadPrice = priceInput!.value.trim() !== ''
@@ -195,7 +223,14 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
     }
   }
 
+  function resetVoice() {
+    activeVoice = undefined
+    voiceHoldingBtn!.textContent = 'Speak stock, shares & price'
+    if (/^(Listening|Hearing)/.test(holdingStatus!.textContent ?? '')) holdingStatus!.textContent = ''
+  }
+
   voiceHoldingBtn.onclick = async () => {
+    const started = visit
     if (activeVoice) {
       const pending = activeVoice
       activeVoice = undefined
@@ -204,7 +239,7 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
       holdingStatus.textContent = 'Recognizing…'
       try {
         const transcript = await pending.finish()
-        await applySpokenHolding(transcript)
+        if (started === visit) await applySpokenHolding(transcript)
       } catch (error) {
         const msg = error instanceof Error ? error.message : 'Check microphone access.'
         holdingStatus.textContent = /cancelled/i.test(msg) ? '' : msg
@@ -219,6 +254,7 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
     }
     try {
       addDetails.open = true
+      voiceHoldingBtn.disabled = true
       voiceHoldingBtn.textContent = 'Done speaking'
       holdingStatus.textContent = !symbolInput.value.trim()
         ? 'Listening… say e.g. “Add 10 shares of NVDA at 135.50”, then tap Done.'
@@ -227,12 +263,13 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
         bridge: options.getBridge(),
         source: 'auto',
         onInterim: text => { holdingStatus.textContent = 'Hearing: “' + text + '”' },
+        onCancel: resetVoice,
         onAutoFinish: async promise => {
           activeVoice = undefined
           voiceHoldingBtn.textContent = 'Speak stock, shares & price'
           try {
             const transcript = await promise
-            await applySpokenHolding(transcript)
+            if (started === visit) await applySpokenHolding(transcript)
           } catch (error) {
             const msg = error instanceof Error ? error.message : 'Voice input failed.'
             if (!/cancelled/i.test(msg)) holdingStatus.textContent = msg
@@ -240,9 +277,11 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
         }
       })
     } catch (error) {
-      activeVoice = undefined
-      voiceHoldingBtn.textContent = 'Speak stock, shares & price'
-      holdingStatus.textContent = error instanceof Error ? error.message : 'Check microphone access.'
+      resetVoice()
+      const msg = error instanceof Error ? error.message : 'Check microphone access.'
+      if (!/cancelled/i.test(msg)) holdingStatus.textContent = msg
+    } finally {
+      voiceHoldingBtn.disabled = false
     }
   }
 
@@ -250,19 +289,18 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
     promptForVoiceKey,
     prefill(symbol: string, latestPrice?: number) {
       addDetails.open = true
+      if (symbolInput.value.trim().toUpperCase() !== symbol) priceInput.value = ''
       symbolInput.value = symbol
       if (latestPrice !== undefined && Number.isFinite(latestPrice) && latestPrice > 0 && !priceInput.value) {
         priceInput.value = String(Number(latestPrice.toFixed(latestPrice >= 1 ? 2 : 4)))
+        filled = { symbol, price: priceInput.value }
       }
       holdingStatus.textContent = `Enter share quantity for ${symbol} (or tap Speak).`
       qtyInput.focus()
     },
     cancelActiveVoice() {
-      if (activeVoice) {
-        activeVoice.cancel()
-        activeVoice = undefined
-        voiceHoldingBtn.textContent = 'Speak stock, shares & price'
-      }
+      visit++
+      activeVoice?.cancel()
     }
   }
 }

@@ -108,3 +108,20 @@ test('catches intrabar crossings on bars started after alert creation', async t 
   assert.equal(alerts.length, 1)
   assert.equal(alerts[0].price, 101)
 })
+
+test('a closed market is asked about once per check, not once per past day', async t => {
+  const { fetch } = setup(t, [stock], async () => new Response('', { status: 404 }))
+  await setImmediate()
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('with a Finnhub key, alerts use the live price', async t => {
+  const { setKey } = await import('../src/live.ts')
+  setKey('alert-key')
+  t.after(() => setKey(''))
+  const { alerts, fetch } = setup(t, [stock], async () => Response.json({ c: 100.5, pc: 99, t: Math.floor(Date.now() / 1000) }))
+  await setImmediate()
+  assert.equal(new URL(fetch.mock.calls[0].arguments[0]).hostname, 'finnhub.io')
+  assert.equal(alerts.length, 1)
+  assert.equal(alerts[0].price, 100.5)
+})

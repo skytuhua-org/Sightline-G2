@@ -44,7 +44,7 @@ const priceColumns = ['Last Price', 'Price', 'Current Price', 'Share Price', 'Ma
 const valueColumns = ['Current Value', 'Market Value', 'Mkt Value', 'Mkt Val', 'Mkt Val (Market Value)', 'Total Value', 'Position Value', 'Value $', 'Mark Value', 'Value']
 const averageColumns = ['Cost Basis Per Share', 'Average Cost Basis', 'Average Cost', 'Avg Cost', 'Cost Per Share', 'Price Paid', 'Cost Price', 'Diluted Cost', 'Unit Cost', 'Purchase Price']
 const costTotalColumns = ['Cost Basis Total', 'Total Cost Basis', 'Total Cost']
-const unrealizedColumns = ['Unrealized P/L', 'Unrealized Gain/Loss', 'Total Gain/Loss Dollar', 'Gain/Loss Dollar', 'Gain/Loss $', 'Total Gain $', 'Unrealized', 'P/L']
+const unrealizedColumns = ['Unrealized P/L', 'Unrealized Gain/Loss', 'Total Gain/Loss Dollar', 'Gain/Loss Dollar', 'Gain/Loss $', 'Gain $ (Gain/Loss $)', 'Total Gain $', 'Unrealized', 'P/L']
 const nameColumns = ['Description', 'Name', 'Security Description', 'Security Name', 'Investment Name', 'Asset Description']
 const currencyColumns = ['Currency', 'Curr', 'CCY']
 const accountNumberColumns = ['Account Number', 'Account #', 'Account No', 'Acct Number', 'Account']
@@ -78,7 +78,11 @@ function positionsCodeSymbolIndex(headers: string[]) {
   return financial.size >= 2 ? code : -1
 }
 
+const quantityNames = new Set(quantityColumns.map(canon))
+
 function positionsColumns(headers: string[], guardTransactions = true): PositionColumns | undefined {
+  // Every row of a large file is tried as a header, so rule out ordinary rows before the full match.
+  if (!headers.some(header => quantityNames.has(canon(header)))) return
   const standardSymbol = pick(headers, symbolColumns)
   const columns: PositionColumns = {
     symbol: standardSymbol >= 0 ? standardSymbol : positionsCodeSymbolIndex(headers),
@@ -107,7 +111,9 @@ function skippablePositionRow(row: string[], symbol: string, description: string
   if (canon(symbol) === 'total' || canon(firstText(row)) === 'total') return true
   const cashSymbol = canon(symbol)
   const cashDescription = canon(description)
-  if (/^(cash|usd|us dollar|cash cash investments)$/.test(cashSymbol)) return true
+  // USD and CASH are also real tickers, told apart by their company name.
+  if (/^(cash|usd|us dollar|cash cash investments)$/.test(cashSymbol) &&
+      (!cashDescription || /\b(cash|dollars?|currency)\b/.test(cashDescription))) return true
   if (/^(cash|cash cash investments)$/.test(cashDescription)) return true
   return /\*+$/.test(symbol.trim()) && /^(SPAXX|FDRXX|FCASH)/i.test(symbol.trim().replace(/\*+$/, ''))
 }
@@ -268,6 +274,11 @@ function parsePositions(table: Table, columns: PositionColumns, spec: PositionSp
   const accounts = new Set<string>()
   let skippedUnsupported = 0
   const inputRows = rowsWithoutProvenRepeatedHeaders(table, columns)
+  const kinds = table.headers.flatMap((header, index) =>
+    /^(type|side|action|trans code|transaction ?type)$/.test(canon(header)) ? [index] : [])
+  if (inputRows.some(row => kinds.some(index => /^(buy|bought|sell|sold|short)\b/i.test(cell(row, index))))) {
+    throw Error('This looks like a trade history or has short positions. Export a positions CSV instead.')
+  }
   for (const original of inputRows) {
     const row = trimEnd(original)
     if (!nonEmptyCount(row)) continue

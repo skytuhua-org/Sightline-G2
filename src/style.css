@@ -103,11 +103,11 @@ select, textarea, input[type=search] {
   border: 1px solid var(--border);
   background: var(--card);
   padding: 10px 12px;
-  font-size: 15px;
+  font-size: 16px; /* iOS zooms the page into any smaller field. */
   color: #0f172a;
 }
 input::placeholder, textarea::placeholder { color: #5b6b80 }
-select { margin-top: 5px; height: 44px; padding: 8px 10px; font-size: 14px; font-weight: 520 }
+select { margin-top: 5px; height: 44px; padding: 8px 10px; font-size: 16px; font-weight: 520 }
 label { font-size: 12.5px; color: var(--muted); font-weight: 550; letter-spacing: .01em }
 .field { display: block }
 .field span { display: block; margin-bottom: 5px }
@@ -621,12 +621,12 @@ footer {
   line-height: 1.7;
   color: var(--muted);
 }
-footer a { color: inherit; text-decoration: underline; text-underline-offset: 3px }
+footer a { display: inline-block; padding: 12px 0; color: inherit; text-decoration: underline; text-underline-offset: 3px }
 
 @media (hover: hover) {
   button:enabled:hover { background: var(--surface) }
   .primary:enabled:hover, #importText:hover, #importStatement:hover { background: #1e293b }
-  #mode button[aria-current=true]:hover, .segmented button[aria-pressed=true]:hover { background: #0f172a }
+  .segmented button[aria-pressed=true]:hover { background: #0f172a }
   .position button:enabled:hover { background: #e2e8f0 }
 }
 @media (max-width: 720px) {

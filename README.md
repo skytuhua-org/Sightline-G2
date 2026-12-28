@@ -15,7 +15,7 @@ Sightline has no accounts, no backend and no analytics. Portfolios come from pos
 - **Market overview** — SPY, QQQ and up to two of your largest eligible US positions with 20-day sparklines.
 - **Portfolio movers** — ranks your holdings by daily close change since the report end date.
 - **Favorites** — search, speak or star US stocks on the phone or glasses, reorder them and swipe through them on G2.
-- **Price alerts** — up to five one-shot targets stored on the phone, checked once a minute while Sightline is open and visible, shown on phone and glasses.
+- **Price alerts** — up to five one-shot targets stored on the phone, checked once a minute while Sightline is open and visible, shown on phone and glasses. Public prices can be up to an hour old; with a Finnhub key, alerts use live prices.
 - **Chart indicators** — SMA 20, RSI 14 or Volume (one at a time) across any time period or zoom level.
 - **Snapshots** — display a static PNG, JPEG or WebP chart image (up to 8 MiB) saved with TradingView's camera tool.
 

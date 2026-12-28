@@ -47,6 +47,12 @@ export function estimate(source: Portfolio, prices: ReadonlyMap<string, Price>, 
   }
 }
 
+const newYork = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' })
+function sameDay(a: number, b: number) {
+  // Most trades follow the last one within the hour. Only a longer gap needs the slow check.
+  return Math.floor(a / 3_600_000) === Math.floor(b / 3_600_000) || newYork.format(a) === newYork.format(b)
+}
+
 type Update = (prices: ReadonlyMap<string, Price>, status: string) => void
 let key = ''
 let nextAllowed = 0
@@ -63,12 +69,28 @@ export function setKey(value: string) {
 }
 export function enabled() { return !!key }
 
+function requestQuote(symbol: string, signal: AbortSignal) {
+  const url = new URL('https://finnhub.io/api/v1/quote')
+  url.searchParams.set('symbol', symbol)
+  url.searchParams.set('token', key)
+  return fetch(url, { signal, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' })
+}
+
+export async function latestPrice(symbol: string, signal: AbortSignal) {
+  const response = await requestQuote(symbol, signal)
+  const price = response.ok ? readPrice(await response.json()) : undefined
+  if (!fresh(price)) throw Error('No recent quote for ' + symbol)
+  return price
+}
+
 export function watch(symbols: string[], update: Update) {
   stop()
   if (!key) return
   const list = [...new Set(symbols)].filter(s => /^[A-Z][A-Z0-9.-]{0,11}$/.test(s)).slice(0, 50)
   if (!list.length) return update(new Map(), 'No supported US listings.')
-  let index = 0
+  const queue = [...list]
+  let polls = 0
+  let failures = 0
   let status = 'Checking Finnhub…'
   let socket: WebSocket | undefined
   let retry: number | undefined
@@ -166,8 +188,11 @@ export function watch(symbols: string[], update: Update) {
           if (!list.includes(s) || !Number.isFinite(p) || p <= 0 || !Number.isSafeInteger(t)) continue
           const prior = prices.get(s)
           if (t <= (prior?.time ?? 0) || t > Date.now() + 5000) continue
-          prices.set(s, { last: p, time: t, previous: prior?.previous ?? null })
+          const today = !!prior && sameDay(prior.time, t)
+          prices.set(s, { last: p, time: t, previous: today ? prior.previous : null })
           dirty = true
+          // A new day has a new previous close, so ask for it again.
+          if (!today && seeded.delete(s)) resumePolling()
         }
       } catch { /* Ignore malformed messages. */ }
     }
@@ -175,31 +200,34 @@ export function watch(symbols: string[], update: Update) {
       if (stopped || suspended) return
       dirty = true
       // Don't leave the slow streaming refresh timer in place after a disconnect.
-      if (!polling) {
-        clearTimeout(pollTimer)
-        pollTimer = window.setTimeout(poll, Math.max(0, nextAllowed - Date.now()))
-      }
+      resumePolling()
       retry = window.setTimeout(stream, 30000)
     }
+  }
+
+  function resumePolling() {
+    if (polling) return
+    clearTimeout(pollTimer)
+    pollTimer = window.setTimeout(poll, Math.max(0, nextAllowed - Date.now()))
   }
 
   // Seed previous closes and fall back to spaced HTTP quotes if streaming is blocked.
   async function poll() {
     if (stopped || polling || suspended || streamSeeded()) return
     polling = true
-    const symbol = list[index++ % list.length]
+    // The stream already updates every symbol that has its previous close.
+    const next = socket?.readyState === 1 ? queue.findIndex(symbol => !seeded.has(symbol)) : 0
+    const [symbol] = queue.splice(next, 1)
+    queue.push(symbol)
+    polls++
     controller = new AbortController()
     const timeout = window.setTimeout(() => controller?.abort(), 7000)
     nextAllowed = Date.now() + 1250
     try {
-      const url = new URL('https://finnhub.io/api/v1/quote')
-      url.searchParams.set('symbol', symbol)
-      url.searchParams.set('token', key)
-      const response = await fetch(url, {
-        signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer'
-      })
+      const response = await requestQuote(symbol, controller.signal)
       if (stopped || suspended) return
-      if (response.status === 401 || response.status === 403) {
+      failures = 0
+      if (response.status === 401) {
         key = ''
         stop()
         prices.clear()
@@ -210,20 +238,25 @@ export function watch(symbols: string[], update: Update) {
       if (response.status === 429) {
         nextAllowed = Date.now() + Math.max(61, Number(response.headers.get('Retry-After')) || 0) * 1000
         status = 'Finnhub request limit reached. Waiting to retry.'
+      } else if (response.status === 403) {
+        seeded.add(symbol) // The key works but does not cover this symbol.
+        status = ''
       } else {
         if (!response.ok) throw Error()
         const price = readPrice(await response.json())
         if (stopped || suspended) return
         const prior = prices.get(symbol)
         if (price) {
-          prices.set(symbol, prior && prior.time > price.time
-            ? { ...prior, previous: price.previous } : price)
-          if (price.previous !== null) seeded.add(symbol)
+          // Before the open the quote still describes the last session, which ended at today's previous close.
+          const previous = !prior || prior.time <= price.time || sameDay(prior.time, price.time) ? price.previous : price.last
+          prices.set(symbol, prior && prior.time > price.time ? { ...prior, previous } : price)
+          if (previous !== null) seeded.add(symbol)
         }
         status = ''
       }
     } catch {
       if (stopped || suspended) return
+      failures++
       status = 'Quote request failed. Retrying.'
     } finally {
       polling = false
@@ -231,9 +264,10 @@ export function watch(symbols: string[], update: Update) {
     }
     dirty = true
     if (suspended || streamSeeded()) return
-    const cycle = socket?.readyState === 1 ? 60000 : 5000
-    const delay = index < list.length ? 0 : cycle / list.length
-    pollTimer = window.setTimeout(poll, Math.max(delay, nextAllowed - Date.now()))
+    const cycle = socket?.readyState === 1
+      ? 60000 / list.filter(symbol => !seeded.has(symbol)).length : 5000 / list.length
+    const backoff = failures ? Math.min(60000, 1250 * 2 ** failures) : 0
+    pollTimer = window.setTimeout(poll, Math.max(polls < list.length ? 0 : cycle, backoff, nextAllowed - Date.now()))
   }
   paint()
   if (hidden()) {

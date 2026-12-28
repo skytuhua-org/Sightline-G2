@@ -2,7 +2,7 @@ import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import type { Choice, Panel } from './menu.ts'
 import { findMarket } from './search.ts'
 import { fetchStockQuote, lookupStockEntry, normalizeTicker } from './stocks.ts'
-import { mentionsQuantity, parseVoiceHolding, startVoiceCapture, stopVoice, type VoiceHoldingDraft } from './voice.ts'
+import { hasUnknownWords, mentionsQuantity, parseVoiceHolding, startVoiceCapture, stopVoice, type VoiceHoldingDraft } from './voice.ts'
 
 export interface G2VoiceDeps {
   getBridge: () => EvenAppBridge | undefined
@@ -127,7 +127,10 @@ export function createG2VoiceFlows(deps: G2VoiceDeps) {
 
     void listenWithMenu('Add holding', promptRow, async (transcript, cancelled) => {
       const parsed = parseVoiceHolding(transcript)
-      let symbol = parsed.symbol ?? seed.symbol
+      let symbol = parsed.symbol ?? (hasUnknownWords(transcript) ? undefined : seed.symbol)
+      if (!symbol && parsed.quantity === undefined && parsed.price === undefined) {
+        throw Error('No stock, shares or price heard.')
+      }
       let name: string | undefined
       if (symbol) {
         const known = lookupStockEntry(symbol)
@@ -138,10 +141,11 @@ export function createG2VoiceFlows(deps: G2VoiceDeps) {
         }
       }
       if (cancelled()) return
-      const quantity = seed.quantity ?? parsed.quantity
-      // With only the price missing, a bare number is the price.
-      const price = seed.price ?? parsed.price ??
-        (seed.quantity !== undefined && !mentionsQuantity(transcript) ? parsed.quantity : undefined)
+      // With only the price missing, a bare number is the price. Otherwise the latest words win.
+      const barePrice = seed.quantity !== undefined && seed.price === undefined &&
+        parsed.price === undefined && !mentionsQuantity(transcript)
+      const quantity = barePrice ? seed.quantity : parsed.quantity ?? seed.quantity
+      const price = barePrice ? parsed.quantity : parsed.price ?? seed.price
 
       if (!symbol || quantity === undefined || price === undefined) {
         startVoiceHolding({ symbol, quantity, price })

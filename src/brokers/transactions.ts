@@ -57,6 +57,7 @@ function makeTrade(input: {
 }
 
 function corporateLike(text: string) {
+  text = text.replace(/\benergy transfer\b/gi, '') // A company name, not a transfer.
   return /\b(split|merger|spinoff|spin off|transfer|xfer|assignment|assigned|exercise|exercised|expiration|expired|corporate action|reverse split|symbol change)\b/i.test(text) || /\bSPL\b/.test(text)
 }
 
@@ -455,8 +456,9 @@ function parseQuestrade(table: Table): NormalizedTrades {
       }))
       return
     }
-    if (corporateLike(action + ' ' + description) || hasValue(cell(row, quantityIndex)) || hasValue(cell(row, priceIndex))) {
-      if (symbol || hasValue(cell(row, quantityIndex))) throw Error(`Unsupported Questrade activity ${action}; positions cannot be reconstructed conservatively.`)
+    const evidence = nonzeroNumericEvidence(cell(row, quantityIndex), 'Quantity') || nonzeroNumericEvidence(cell(row, priceIndex), 'Price')
+    if (corporateLike(action + ' ' + description) || evidence) {
+      if (symbol || evidence) throw Error(`Unsupported Questrade activity ${action}; positions cannot be reconstructed conservatively.`)
     }
   })
   return result
@@ -474,7 +476,7 @@ function parseFidelityTransactions(table: Table): NormalizedTrades {
   const descriptionIndex = indexFor(h, 'Description')
   const quantityIndex = indexFor(h, 'Quantity')
   const priceIndex = firstIndex(h, ['Price ($)', 'Price'])
-  const accountIndex = indexFor(h, 'Account')
+  const accountIndex = firstIndex(h, ['Account Number', 'Account'])
   rejectMultipleAccounts(table.rows, accountIndex)
   const result = emptyTrades()
   table.rows.forEach((row, order) => {

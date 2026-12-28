@@ -52,10 +52,11 @@ export function matchMarketSpan(transcript: string): MarketMatch | undefined {
   const phrase = canonicalPhrase(raw)
   if (!phrase) return undefined
   const words = phrase.split(/\s+/)
-  const hasLowercase = /[a-z]/.test(raw)
-  const explicitUpperTokens = new Set(
-    hasLowercase ? (raw.match(/\b[A-Z]{1,5}(?:\.[A-Z])?\b/g) ?? []) : []
-  )
+  // Whole words only: the T in "T-Mobile" or "T. Rowe" is not AT&T.
+  const explicitUpperTokens = new Set(/[a-z]/.test(raw)
+    ? raw.replace(/\.$/, '').split(/\s+/).map(word => word.replace(/^[($]+|[,;:!?)]+$/g, ''))
+      .filter(word => /^[A-Z]{1,5}(?:\.[A-Z])?$/.test(word))
+    : [])
 
   const matches: SpanMatch[] = []
   for (const entry of entries) {
@@ -104,6 +105,12 @@ export function matchMarketSpan(transcript: string): MarketMatch | undefined {
     return start <= chosen.start ? [';'] : []
   }).join(' ')
   return { symbol: chosen.symbol, stripped }
+}
+
+// A short code is taken as typed. "WM" is Waste Management, never a guess at Walmart.
+export function typedSymbol(raw: string, suggestion?: { symbol: string }) {
+  const exact = /^[A-Z]{1,5}(?:[. -][A-Z])?$/i.test(raw.trim()) ? normalizeTicker(raw) : undefined
+  return findMarket(raw) ?? exact ?? suggestion?.symbol ?? normalizeTicker(raw)
 }
 
 export function findMarket(transcript: string): string | undefined {

@@ -446,3 +446,91 @@ function fakeBrowser(t) {
     }
   }
 }
+
+// Wednesday 23 Dec 2026, 15:59 New York. Seventeen hours later is Thursday 08:59, before the open.
+const lateWednesday = Date.UTC(2026, 11, 23, 20, 59)
+const earlyThursday = lateWednesday + 17 * 3_600_000
+
+test('yesterday\'s previous close is dropped on the first trade of a new day', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: lateWednesday })
+  const browser = fakeBrowser(t)
+  setKey('overnight-key')
+  t.after(() => setKey(''))
+  // Before the open Finnhub still describes Wednesday: close 110, and Tuesday's close 100.
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ c: 110, pc: 100, t: lateWednesday / 1000 }))
+  let latest = new Map()
+  watch(['AAPL'], prices => { latest = prices })
+  const socket = browser.sockets[0]
+  socket.readyState = 1
+  socket.onopen()
+  browser.runTimeout()
+  await flushes()
+  browser.runInterval()
+  assert.equal(latest.get('AAPL').previous, 100)
+
+  t.mock.timers.setTime(earlyThursday)
+  socket.onmessage({ data: JSON.stringify({ type: 'trade', data: [{ s: 'AAPL', p: 111, t: earlyThursday }] }) })
+  browser.runInterval()
+  assert.equal(latest.get('AAPL').last, 111)
+  assert.equal(latest.get('AAPL').previous, null, 'unknown until it is read again')
+  assert.equal(browser.runTimeout(), true, 'the previous close is requested again')
+  await flushes()
+  browser.runInterval()
+  assert.equal(fetch.mock.callCount(), 2)
+  assert.equal(latest.get('AAPL').last, 111)
+  assert.equal(latest.get('AAPL').previous, 110, 'the last session\'s price is today\'s previous close')
+})
+
+test('while streaming, only symbols without a previous close are requested', async t => {
+  const browser = fakeBrowser(t)
+  setKey('one-missing-key')
+  t.after(() => setKey(''))
+  const asked = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    const symbol = new URL(url).searchParams.get('symbol')
+    asked.push(symbol)
+    return symbol === 'MSFT' ? Response.json({ c: 0, pc: 0, t: 0 }) : quoteResponse()
+  })
+  watch(['AAPL', 'MSFT', 'NVDA'], () => {})
+  browser.sockets[0].readyState = 1
+  browser.sockets[0].onopen()
+  for (let i = 0; i < 5; i++) {
+    browser.runTimeout()
+    await flushes()
+  }
+  assert.deepEqual(asked, ['AAPL', 'MSFT', 'NVDA', 'MSFT', 'MSFT'])
+  assert.ok(browser.timeoutDelays().at(-1) >= 59_000, 'once a minute, not every few seconds')
+})
+
+test('a symbol the key does not cover does not stop the others', async t => {
+  const browser = fakeBrowser(t)
+  setKey('partial-key')
+  t.after(() => setKey(''))
+  t.mock.method(globalThis, 'fetch', async url =>
+    new URL(url).searchParams.get('symbol') === 'AAPL' ? new Response(null, { status: 403 }) : quoteResponse())
+  let latest = new Map()
+  watch(['AAPL', 'MSFT'], prices => { latest = prices })
+  browser.runTimeout()
+  await flushes()
+  browser.runTimeout()
+  await flushes()
+  browser.runInterval()
+  assert.equal(enabled(), true)
+  assert.equal(latest.get('MSFT').last, 100)
+})
+
+test('failed requests back off up to a minute', async t => {
+  const browser = fakeBrowser(t)
+  setKey('offline-key')
+  t.after(() => setKey(''))
+  t.mock.method(globalThis, 'fetch', async () => { throw Error('offline') })
+  watch(['AAPL', 'MSFT'], () => {})
+  const delays = []
+  for (let i = 0; i < 8; i++) {
+    browser.runTimeout()
+    await flushes()
+    delays.push(browser.timeoutDelays().at(-1))
+  }
+  assert.ok(delays[1] > delays[0])
+  assert.equal(delays.at(-1), 60_000)
+})

@@ -1,7 +1,7 @@
 import stocks from '../ibkr-symbols.json' with { type: 'json' }
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { bindStockAutocomplete } from './autocomplete.ts'
-import { findMarket } from './search.ts'
+import { findMarket, typedSymbol } from './search.ts'
 import { fetchStockQuote, lookupStockEntry, normalizeTicker } from './stocks.ts'
 import { favoritesKey, load as loadSaved, save as store } from './storage.ts'
 import { startVoiceCapture, voiceEnabled, type VoiceCaptureSession } from './voice.ts'
@@ -209,8 +209,7 @@ export function createFavorites() {
 
     form.onsubmit = event => {
       event.preventDefault()
-      const top = autocomplete.firstMatch()
-      void commitQuery(findMarket(input.value) ?? top?.symbol ?? input.value)
+      void commitQuery(typedSymbol(input.value, autocomplete.firstMatch()) ?? input.value)
     }
 
     let activeVoice: VoiceCaptureSession | undefined
@@ -239,11 +238,17 @@ export function createFavorites() {
       }
       try {
         setNotice('Listening… say a stock or ETF, then tap Done.')
+        voiceBtn.disabled = true
         voiceBtn.textContent = 'Done'
         activeVoice = await startVoiceCapture({
           bridge: voiceHooks?.getBridge(),
           source: 'auto',
           onInterim: text => setNotice('Hearing: “' + text + '”'),
+          onCancel: () => {
+            activeVoice = undefined
+            voiceBtn.textContent = 'Voice'
+            setNotice('')
+          },
           onAutoFinish: async promise => {
             activeVoice = undefined
             voiceBtn.textContent = 'Voice'
@@ -259,7 +264,10 @@ export function createFavorites() {
       } catch (error) {
         activeVoice = undefined
         voiceBtn.textContent = 'Voice'
-        setNotice(error instanceof Error ? error.message : 'Check microphone access.')
+        const msg = error instanceof Error ? error.message : 'Check microphone access.'
+        setNotice(/cancelled/i.test(msg) ? '' : msg)
+      } finally {
+        voiceBtn.disabled = false
       }
     }
 

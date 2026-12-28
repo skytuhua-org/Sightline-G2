@@ -603,14 +603,19 @@ class FakeElement {
     this.append(option)
   }
 
+  replaceWith(node) {
+    const siblings = this.parentNode.children
+    siblings[siblings.indexOf(this)] = node
+    node.parentNode = this.parentNode
+  }
+
   querySelectorAll(selector) {
-    if (selector !== 'details[open]') return []
-    return descendants(this).filter(node => node.tagName === 'DETAILS' && node.open)
+    const tags = selector.toUpperCase().split(', ')
+    return descendants(this).filter(node => tags.includes(node.tagName))
   }
 
   querySelector(selector) {
-    if (selector !== 'summary') return null
-    return descendants(this).find(node => node.tagName === 'SUMMARY') ?? null
+    return this.querySelectorAll(selector)[0] ?? null
   }
 }
 

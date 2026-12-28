@@ -60,6 +60,8 @@ export function glasses(
   let retry: number | undefined
   let lastBack = 0
   let lastPage: MenuPage | undefined
+  // The list the user is looking at, which lags behind `current` while a page is being sent.
+  let drawnItems: string[] = []
   let failures = 0
   let watchdog: number | undefined
   const sent: (Uint8Array | undefined)[] = [undefined, undefined, undefined, undefined]
@@ -87,6 +89,7 @@ export function glasses(
     }
     sent.fill(undefined)
     lastPage = undefined
+    drawnItems = []
     onChart = config === imageLayout
   }
 
@@ -155,7 +158,7 @@ export function glasses(
             }
           }
           if (patched) {
-            if (!superseded()) lastPage = page
+            lastPage = page
             return
           }
         }
@@ -163,7 +166,8 @@ export function glasses(
     }
     if (superseded()) return
     await applyPage(host, layout)
-    if (!superseded()) lastPage = page
+    lastPage = page
+    drawnItems = page.items
   }
 
   async function flush() {
@@ -298,6 +302,8 @@ export function glasses(
       if (event.listEvent) {
         const type = event.listEvent.eventType ?? Event.CLICK_EVENT
         if (type === Event.CLICK_EVENT) {
+          // A tap on the old list while its replacement is on the way must not pick from the new one.
+          if (current?.kind === 'list' && drawnItems.join('\n') !== current.page.items.join('\n')) return
           gesture({ select: event.listEvent.currentSelectItemIndex ?? 0 })
         }
         return

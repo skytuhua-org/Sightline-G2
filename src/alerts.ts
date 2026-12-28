@@ -1,4 +1,5 @@
-import { stockHistory } from './market.ts'
+import { enabled, latestPrice } from './live.ts'
+import { stockHistory, type Candle } from './market.ts'
 import { alertsKey, load, save as store } from './storage.ts'
 
 interface Instrument {
@@ -49,7 +50,7 @@ export function mountAlerts(root: HTMLElement, notify: (alert: PriceAlert) => vo
   root.innerHTML = `
     <div class="price-alerts">
       <h2>Price alerts <span></span></h2>
-      <p>Checks every minute while Sightline is open and visible. Each alert fires once. Public prices may be delayed.</p>
+      <p>Checks every minute while Sightline is open and visible. Each alert fires once. Public prices can be up to an hour old. Live Finnhub prices (Portfolio) are used when connected.</p>
       <form>
         <strong></strong>
         <label>Alert when<select>
@@ -155,9 +156,15 @@ export function mountAlerts(root: HTMLElement, notify: (alert: PriceAlert) => vo
   async function check(instrument: Instrument, snapshot: Target[], signal: AbortSignal) {
     const { provider, symbol } = instrument
     const id = key(instrument)
-    let bars
+    let bars: Pick<Candle, 'time' | 'high' | 'low' | 'close'>[]
     try {
-      ({ bars } = await stockHistory(symbol, 1, signal))
+      if (enabled()) {
+        const { last, time } = await latestPrice(symbol, signal)
+        bars = [{ time: time / 1000 as Candle['time'], high: last, low: last, close: last }]
+      } else {
+        // Only today can trigger an alert, so do not search back through closed days.
+        ({ bars } = await stockHistory(symbol, 1, signal, 1))
+      }
       const bar = bars.at(-1)!
       const age = Date.now() - bar.time * 1000
       if (age < 0 || age > 150_000) throw Error('Stale price')
