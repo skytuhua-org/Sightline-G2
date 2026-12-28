@@ -87,8 +87,9 @@ async function check() {
       assert.deepEqual(await items(), before)
     }
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.items?.length)
-    assert.deepEqual(await items(), ['Overview', 'Exit…'])
+    assert.deepEqual(await items(), ['Holdings', 'Overview', 'Exit…'])
     await declineExit(back, 1)
     await declineExit(back, 2)
     await declineExit(() => choose('Exit'), 3)
@@ -103,7 +104,7 @@ async function check() {
     await back()
     await page.waitForFunction(() => window.items[0]?.startsWith('SPY'))
     await back()
-    assert.deepEqual(await items(), ['Favorites', 'Overview', 'Exit…'])
+    assert.deepEqual(await items(), ['Holdings', 'Favorites', 'Overview', 'Exit…'])
     await choose('Favorites')
     await choose('SPY')
     await page.waitForFunction(() => window.title.includes('SPY'))
@@ -157,7 +158,7 @@ async function check() {
     await back()
     await choose('Favorites')
     await send('listEvent', 9)
-    assert.deepEqual(await items(), ['Favorites', 'Overview', 'Exit…'])
+    assert.deepEqual(await items(), ['Holdings', 'Favorites', 'Overview', 'Exit…'])
     await declineExit(() => choose('Exit'), 5)
     await declineExit(back, 6)
 
@@ -173,6 +174,7 @@ async function check() {
       localStorage.setItem('lastChart', JSON.stringify({ provider: 'stock', market: 'NVDA', interval: 5 }))
     })
     await page.reload()
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.items?.length)
     const home = ['Holdings', 'Movers', 'Favorites', 'Overview', 'Exit…']
     assert.deepEqual(await items(), home)
@@ -203,6 +205,7 @@ async function check() {
     await back()
     assert.deepEqual(await items(), home)
     await page.reload()
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.items?.length)
     assert.deepEqual(await items(), home)
 

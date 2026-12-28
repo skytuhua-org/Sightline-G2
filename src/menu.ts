@@ -25,11 +25,7 @@ function money(value: number, signed = false, compact = true) {
   })
 }
 
-export function portfolioPanel(data?: Portfolio): Panel {
-  if (!data) return {
-    label: 'Sightline', title: 'No portfolio',
-    rows: [['Sync or import', ''], ['on your phone', '']]
-  }
+export function portfolioPanel(data: Portfolio): Panel {
   const prefix = data.currency === 'USD' ? '$' : data.currency + ' '
   const rows: MenuRow[] = []
   if (data.daily != null) rows.push(['Day P&L', money(data.daily, true)])

@@ -4,6 +4,7 @@ import {
   OsEventTypeList as Event, RebuildPageContainer, StartUpPageCreateResult,
   TextContainerProperty, TextContainerUpgrade, waitForEvenAppBridge
 } from '@evenrealities/even_hub_sdk'
+import { boundedTransport, oneAtATime } from './bridge.ts'
 import { canvas, messageText, png } from './display.ts'
 import type { MenuPage } from './menu.ts'
 import { listLayout } from './menuLayout.ts'
@@ -39,32 +40,6 @@ function messageLayout(title: string, detail: string) {
 
 export type Action = 'tap' | 'back' | 'hold' | 'release' | 'cancel' | 1 | -1 | { select: number }
 type Target = { kind: 'image', frame: HTMLCanvasElement } | { kind: 'list', page: MenuPage }
-
-const transportTimeout = 8000
-
-async function boundedTransport<T>(call: Promise<T>, label: string, lateSettled?: () => void): Promise<T> {
-  let timer: number | undefined
-  let timedOut = false
-  const timeoutError = Error(label + ' timed out')
-  const timeout = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(() => {
-      timedOut = true
-      reject(timeoutError)
-    }, transportTimeout)
-  })
-  call.then(
-    () => { if (timedOut) lateSettled?.() },
-    () => { if (timedOut) lateSettled?.() }
-  )
-  try {
-    return await Promise.race([call, timeout])
-  } catch (error) {
-    if (error === timeoutError) timedOut = true
-    throw error
-  } finally {
-    if (timer !== undefined) window.clearTimeout(timer)
-  }
-}
 
 export function glasses(
   status: (text: string, ready: boolean) => void,
@@ -102,11 +77,11 @@ export function glasses(
   async function applyPage(host: EvenAppBridge, config: object) {
     if (!created) {
       const result = await transport(
-        host.createStartUpPageContainer(new CreateStartUpPageContainer(config)), 'createStartUpPageContainer')
+        () => host.createStartUpPageContainer(new CreateStartUpPageContainer(config)), 'createStartUpPageContainer')
       if (result !== StartUpPageCreateResult.success) throw Error('G2 setup failed')
       created = true
     } else {
-      if (!await transport(host.rebuildPageContainer(new RebuildPageContainer(config)), 'rebuildPageContainer')) {
+      if (!await transport(() => host.rebuildPageContainer(new RebuildPageContainer(config)), 'rebuildPageContainer')) {
         throw Error('Rebuild failed')
       }
     }
@@ -136,13 +111,15 @@ export function glasses(
     watchdog = window.setTimeout(() => status('G2 stalled · reopen in Even Hub', false), 17000)
   }
 
-  function transport<T>(call: Promise<T>, label: string) {
-    armWatchdog()
-    return boundedTransport(call, label, lateTransportSettlement)
+  function transport<T>(call: () => Promise<T>, label: string) {
+    return oneAtATime(() => {
+      armWatchdog()
+      return boundedTransport(call(), label, lateTransportSettlement)
+    })
   }
 
   async function sendImage(host: EvenAppBridge, part: ImageContainerProperty, imageData: Uint8Array) {
-    const result = await transport(host.updateImageRawData(new ImageRawDataUpdate({
+    const result = await transport(() => host.updateImageRawData(new ImageRawDataUpdate({
       containerID: part.containerID, containerName: part.containerName, imageData
     })), 'updateImageRawData')
     if (result !== ImageRawDataUpdateResult.success) throw Error(result)
@@ -172,7 +149,7 @@ export function glasses(
           for (const { containerID, containerName, content } of changes) {
             if (superseded()) return
             const update = new TextContainerUpgrade({ containerID, containerName, content })
-            if (!await transport(host.textContainerUpgrade(update), 'textContainerUpgrade').catch(() => false)) {
+            if (!await transport(() => host.textContainerUpgrade(update), 'textContainerUpgrade').catch(() => false)) {
               patched = false
               break
             }

@@ -46,11 +46,11 @@ test('fetchStockQuote validates live USD stock quotes from Fintable', async t =>
     const symbol = new URL(url).pathname.split('/').at(-1)
     if (symbol === 'FAKE') return new Response('Not found', { status: 404 })
     return Response.json({
-      data: { symbol, price: '84.25', previous_close: '82.00', currency: 'USD' }
+      data: { symbol, price: '84.25', previous_close: '82.00', currency: 'USD', trading_day: '2026-12-24' }
     })
   })
   const quote = await fetchStockQuote('pltr')
-  assert.deepEqual(quote, { symbol: 'PLTR', price: 84.25, previousClose: 82 })
+  assert.deepEqual(quote, { symbol: 'PLTR', price: 84.25, previousClose: 82, day: '2026-12-24' })
   assert.equal(calls[0].options.redirect, 'error')
   assert.equal(calls[0].options.referrerPolicy, 'no-referrer')
   await assert.rejects(fetchStockQuote('FAKE'), /not found|unavailable/i)

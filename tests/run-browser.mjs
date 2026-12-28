@@ -46,6 +46,7 @@ const files = [
   'tests/navigation.browser.cjs',
   'tests/flex.browser.cjs',
   'tests/brokers.browser.cjs',
+  'tests/persistence.browser.cjs',
   'tests/snapshot.browser.cjs',
   'tests/visibility.browser.cjs',
   'tests/live.browser.cjs',

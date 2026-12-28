@@ -26,6 +26,7 @@ async function check() {
     })
     await page.route(/^https:/, route => route.abort())
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.EvenAppBridge)
     await page.click('[value="image"]')
 

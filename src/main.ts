@@ -1,7 +1,4 @@
-import './style.css'
 import { enabled, fresh, stopQuotes, watch, type Price } from './live.ts'
-import './favorites.css'
-import './alerts.css'
 import { mountAlerts, type PriceAlert } from './alerts.ts'
 import { createFavorites, type Favorite } from './favorites.ts'
 import { indicatorData, indicators, type Indicator } from './indicators.ts'
@@ -21,6 +18,7 @@ import { moversView } from './movers.ts'
 import { navigation } from './navigation.ts'
 import { findMarket } from './search.ts'
 import { albumSnapshotDataUrl } from './snapshot.ts'
+import { chartKey, load, save } from './storage.ts'
 import { cachedChartFrame } from './chartCache.ts'
 import { bindStockAutocomplete } from './autocomplete.ts'
 import { createG2VoiceFlows } from './g2Voice.ts'
@@ -255,7 +253,7 @@ const output = glasses((status, ready) => {
   if (nav.contains('overview')) return overview.nextQuote(action)
   if (selected?.fromMovers) return movers.nextQuote(action)
   if (selected) {
-    const holdings = dashboard.statement?.holdings.filter(hasUSChart) ?? []
+    const holdings = dashboard.current.holdings.filter(hasUSChart)
     if (holdings.length < 2) return
     const symbol = selected.holding.symbol
     const index = holdings.findIndex(row => row.symbol === symbol)
@@ -394,14 +392,17 @@ function redrawChart() {
   else selectMarket()
 }
 
+let savedChart = ''
 function saveChart() {
   if (!standalone()) return
-  try {
-    localStorage.setItem('lastChart', JSON.stringify({
-      provider: 'stock', market: symbol.value, range: currentPeriod, minutes: barMinutes,
-      style, zoomBars, indicator
-    }))
-  } catch {}
+  const chart = JSON.stringify({
+    provider: 'stock', market: symbol.value, range: currentPeriod, minutes: barMinutes,
+    style, zoomBars, indicator
+  })
+  // The minute refresh lands here too. Only a real change is worth a write.
+  if (chart === savedChart) return
+  savedChart = chart
+  save(chartKey, chart)
 }
 
 function goBack(): void {
@@ -453,9 +454,10 @@ const g2Voice = createG2VoiceFlows({
 
 function openHoldings(offset = 0) {
   const data = dashboard.current
-  if (!data?.holdings.length) return goBack()
+  if (!data.holdings.length) return goBack()
+  const measure = dashboard.statement ? 'Unrealized P&L' : 'Day change'
   const options: Choice[] = data.holdings.map(holding => {
-    const pnl = holding.unrealized?.toLocaleString('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 2 }) ?? '—'
+    const pnl = (dashboard.statement ? holding.unrealized : holding.daily)?.toLocaleString('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 2 }) ?? '—'
     const value = holding.value?.toLocaleString('en-US', { maximumFractionDigits: 2 }) ?? '—'
     const tag = data.coverage ? (holding.quoteTime ? 'Est. ' : 'Rpt ') : ''
     const currency = holding.currency === 'USD' ? '$' : holding.currency + ' '
@@ -470,7 +472,7 @@ function openHoldings(offset = 0) {
     options.push(['Add holding (voice)', () => { nav.push('setting'); g2Voice.startVoiceHolding() }])
   }
   menu.open({
-    label: 'Holdings', title: data.coverage ? 'Est. value / Unrealized P&L' : 'Value / Unrealized P&L', rows: [], wide: true
+    label: 'Holdings', title: (data.coverage ? 'Est. value / ' : 'Value / ') + measure, rows: [], wide: true
   }, options, goBack, offset)
 }
 
@@ -498,10 +500,8 @@ function showHome() {
   if (mode !== 'portfolio') setMode('portfolio')
   const options: Choice[] = []
   const data = dashboard.current
-  if (data) {
-    if (data.holdings.length) options.push(['Holdings', () => { nav.push('holdings'); openHoldings() }])
-    if (data.period && data.holdings.some(hasUSChart)) options.push(['Movers', () => { nav.push('movers'); setMode('movers') }])
-  }
+  if (data.holdings.length) options.push(['Holdings', () => { nav.push('holdings'); openHoldings() }])
+  if (data.period && data.holdings.some(hasUSChart)) options.push(['Movers', () => { nav.push('movers'); setMode('movers') }])
   if (favorites.items.length || voiceEnabled()) {
     options.push(['Favorites', () => { nav.push('favorites'); openFavorites() }])
   }
@@ -925,7 +925,7 @@ function setMode(value: string) {
     window.scrollTo(0, 0)
   } else if (mode === 'overview') {
     element('heading').textContent = 'Market overview'
-    overview.start(dashboard.statement?.holdings ?? [])
+    overview.start(dashboard.current.holdings)
   } else if (mode === 'market') selectMarket()
   else if (mode === 'image') {
     render(savedSnapshot ?? message('TradingView snapshot', 'Choose a saved chart image'), 'Static image')
@@ -998,7 +998,7 @@ file.onchange = () => {
 
 function restoreMarket() {
   try {
-    const saved = JSON.parse(localStorage.getItem('lastChart') || 'null')
+    const saved = JSON.parse(load(chartKey) || 'null')
     if (saved?.provider === 'stock' && typeof saved.market === 'string' && /^[A-Z][A-Z0-9.-]{0,11}$/.test(saved.market)) {
       const minutes = saved.minutes ?? [1, 5, 15, 60, undefined, 1440][saved.interval]
       if (!intervals.includes(minutes)) return
@@ -1037,6 +1037,6 @@ document.addEventListener('visibilitychange', () => {
   // A foreground refresh must not replace the list, chart or menu being viewed.
   if (mode === 'market') selectMarket(true)
   if (mode === 'portfolio') dashboard.start()
-  if (mode === 'overview') overview.start(dashboard.statement?.holdings ?? [])
+  if (mode === 'overview') overview.start(dashboard.current.holdings)
   if (mode === 'movers' && dashboard.statement) movers.start(dashboard.statement)
 })

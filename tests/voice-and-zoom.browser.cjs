@@ -85,11 +85,12 @@ async function check() {
     })
 
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.items?.length)
 
     // 1. No "Quotes & charts" on G2 Home
     assert.equal((await page.evaluate(() => window.items)).includes('Quotes & charts'), false)
-    assert.deepEqual(await page.evaluate(() => window.items), ['Overview', 'Exit…'])
+    assert.deepEqual(await page.evaluate(() => window.items), ['Holdings', 'Overview', 'Exit…'])
 
     // 2. Phone & G2 indicators render distinctly across all 5 zoom levels (6, 12, 24, 36, 48)
     await page.click('[value="market"]')

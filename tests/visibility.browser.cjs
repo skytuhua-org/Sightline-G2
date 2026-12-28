@@ -45,6 +45,7 @@ async function check() {
       return route.abort()
     })
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.EvenAppBridge && document.querySelector('#positions').children.length === 1)
     const positionsBefore = await page.locator('#positions').evaluate(node => node.innerHTML)
     const titleBefore = await page.evaluate(() => window.g2Title)

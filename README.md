@@ -7,6 +7,7 @@ Sightline has no accounts, no backend and no analytics. Portfolios come from pos
 ## Features
 
 - **Portfolio on your glasses** — net liquidation, daily/unrealized/realized P&L, cash and margin figures from your imported report, browsable in paged native panels.
+- **Default portfolio** — until you add your own, Sightline shows one share each of AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, SPY, QQQ and IWM at recent prices. It is never saved, and your first import or position replaces it.
 - **Holdings, quotes and charts** — swipe through positions, open a quote, then a candlestick or line chart across 1D, 5D, 1M, 3M, 6M, 1Y or 5Y time periods with 1m, 5m, 15m, 1h, 1D, 1W or 1M bar sizes (up to 390 bars, plus zoom in/out on phone and G2).
 - **Search and voice entry** — search hundreds of US stocks and ETFs by ticker or company name, or connect a personal Deepgram key ($200 free starter credit) to search stocks, add favorites and log holdings (stock, share quantity and price) by voice on your phone or G2.
 - **Broker-neutral import** — IBKR Activity Statement CSV and Flex XML, positions CSVs from Fidelity, Schwab and other brokers, activity-history CSVs from eight brokers, and a manual column-mapping fallback. [Full matrix](#import-a-portfolio).
@@ -119,16 +120,16 @@ Sightline is client-only software. There is no Sightline server, account, analyt
 
 | Data | Stays on this device | Sent to |
 | --- | --- | --- |
-| Portfolio files, positions, balances, account numbers | Parsed locally. Saved in device storage **only if you opt in** | Never transmitted |
+| Portfolio files, positions, balances, account numbers | Parsed locally. Saved on this phone **unless you turn it off** | Never transmitted |
 | IBKR Flex token and query ID | Memory only — never stored, must be re-entered each sync | IBKR only (`interactivebrokers.com`), in HTTPS request URLs |
 | Finnhub API key | Memory only — paused while the page is hidden; forgotten when quotes stop or the page closes | Finnhub only, in request URLs |
 | Deepgram API key and voice clips | Key in memory only — forgotten when cleared or the page closes; short mic audio only while you actively record | Deepgram only (`api.deepgram.com`), over encrypted WebSocket |
-| Stock symbols you view or hold | — | Fintable (chart history, overview, movers, price-alert checks, ticker verification), Finnhub (live quotes, if enabled) |
+| Stock symbols you view or hold | — | Fintable (chart history, overview, movers, price-alert checks, ticker verification, default portfolio), Finnhub (live quotes, if enabled) |
 | External links you open | — | TradingView chart URLs can include the symbol; GitHub support receives no app data |
-| Favorites, price alerts, last chart settings | Device storage | Never transmitted |
+| Favorites, price alerts, last chart settings | Saved on this phone | Never transmitted |
 | Snapshots you pick | Memory only — never stored or uploaded | Never transmitted |
 
-**Portfolio persistence is opt-in.** New imports live in memory only: they survive while you browse within Sightline, but they are gone when the page is closed or reloaded. Check **Remember portfolio on this device** to keep the parsed portfolio in local storage; unchecking it deletes the stored copy. Portfolios stored by older versions of Sightline keep the box checked until you opt out. **Clear portfolio** removes the in-memory and stored portfolio. Secrets — the Flex token and Finnhub key — are never written to storage under any setting.
+**Your portfolio is saved on this phone.** An import or a position you add is still there after you close the app. It is kept in the Even Realities app's own storage on the phone, with a copy in the page's local storage. Uncheck **Remember portfolio on this device** to delete the saved copy and keep later imports in memory only; Sightline remembers that choice. **Clear portfolio** removes the in-memory and saved portfolio. Secrets — the Flex token and Finnhub key — are never written to storage under any setting.
 
 Because tokens and keys travel in request URLs to their own providers, avoid sharing network logs or screen recordings of those requests. If a Flex token is exposed, revoke it in IBKR Client Portal.
 

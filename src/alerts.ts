@@ -1,4 +1,5 @@
 import { stockHistory } from './market.ts'
+import { alertsKey, load, save as store } from './storage.ts'
 
 interface Instrument {
   provider: 'stock'
@@ -13,7 +14,6 @@ interface Target extends Instrument {
 
 export type PriceAlert = Omit<Target, 'created'> & { price: number }
 
-const storageKey = 'sightline.alerts.v1'
 const limit = 5
 const minute = 60_000
 
@@ -31,7 +31,7 @@ function duplicate(items: Target[], item: Target) {
 }
 
 function restore() {
-  const saved = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
+  const saved = JSON.parse(load(alertsKey) ?? '[]')
   const items: Target[] = []
   if (!Array.isArray(saved)) return items
   for (const item of saved) {
@@ -106,12 +106,12 @@ export function mountAlerts(root: HTMLElement, notify: (alert: PriceAlert) => vo
   }
 
   function save(next: Target[]) {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next))
-    } catch {
+    let stored = true
+    store(alertsKey, JSON.stringify(next), () => {
+      stored = false
       status.textContent = 'Could not save alerts. Check phone storage and try again.'
-      return false
-    }
+    })
+    if (!stored) return false
     const wasEmpty = !targets.length
     targets = next
     render()

@@ -88,7 +88,11 @@ function setup(t, rejectPatch = false, hangMethod) {
       }
     }
   }
-  t.after(() => {
+  t.after(async () => {
+    // Exit, then let a call left hanging time out, so it does not hold up the next test.
+    host.emit?.({ sysEvent: { eventType: Event.SYSTEM_EXIT_EVENT } })
+    clock.advance(8000)
+    await flushGlasses()
     delete globalThis.window
     delete globalThis.document
   })

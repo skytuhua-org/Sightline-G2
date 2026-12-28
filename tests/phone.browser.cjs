@@ -32,6 +32,7 @@ async function check() {
       return route.abort()
     })
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await page.waitForSelector('main:not([inert])')
     assert.deepEqual(await page.locator('#mode button').evaluateAll(nodes => nodes.map(n => n.value)),
       ['portfolio', 'market', 'overview', 'image'])
     // Mode navigation exposes exactly one current view and no toggle-button semantics.

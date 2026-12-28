@@ -246,6 +246,22 @@ export function searchStocks(rawQuery: string, limit = 8): StockEntry[] {
   return results
 }
 
+export interface StockQuote {
+  symbol: string
+  price: number
+  previousClose: number | null
+  day: string
+}
+
+function readQuote(data: any, symbol: string): StockQuote | undefined {
+  const price = Number(data?.price)
+  const prevRaw = data?.previous_close
+  const previousClose = prevRaw != null && prevRaw !== '' && Number.isFinite(Number(prevRaw)) && Number(prevRaw) > 0
+    ? Number(prevRaw) : null
+  if (data?.symbol !== symbol || data?.currency !== 'USD' || !Number.isFinite(price) || price <= 0) return
+  return { symbol, price, previousClose, day: /^\d{4}-\d{2}-\d{2}$/.test(data.trading_day) ? data.trading_day : '' }
+}
+
 export async function fetchStockQuote(rawSymbol: string, signal?: AbortSignal) {
   const symbol = normalizeTicker(rawSymbol)
   if (!symbol) throw Error('Enter a valid US stock or ETF ticker.')
@@ -253,14 +269,22 @@ export async function fetchStockQuote(rawSymbol: string, signal?: AbortSignal) {
     signal, redirect: 'error', referrerPolicy: 'no-referrer'
   })
   if (!response.ok) throw Error(`US stock quote unavailable for ${symbol}. Check the ticker and try again.`)
-  const body = await response.json()
-  const data = body?.data
-  const price = Number(data?.price)
-  const prevRaw = data?.previous_close
-  const previousClose = prevRaw != null && prevRaw !== '' && Number.isFinite(Number(prevRaw)) && Number(prevRaw) > 0
-    ? Number(prevRaw) : null
-  if (data?.symbol !== symbol || data?.currency !== 'USD' || !Number.isFinite(price) || price <= 0) {
-    throw Error(`${symbol} is not a supported USD stock or ETF.`)
+  const quote = readQuote((await response.json())?.data, symbol)
+  if (!quote) throw Error(`${symbol} is not a supported USD stock or ETF.`)
+  return quote
+}
+
+export async function fetchStockQuotes(symbols: readonly string[], signal?: AbortSignal) {
+  const response = await fetch('https://fintable.io/api/v2/prices?symbols=' + symbols.join(','), {
+    signal, redirect: 'error', referrerPolicy: 'no-referrer'
+  })
+  if (!response.ok) throw Error('US stock quotes unavailable.')
+  const rows = (await response.json())?.data
+  if (!Array.isArray(rows)) throw Error('Unexpected stock quote response.')
+  const quotes = new Map<string, StockQuote>()
+  for (const symbol of symbols) {
+    const quote = readQuote(rows.find(row => row?.symbol === symbol), symbol)
+    if (quote) quotes.set(symbol, quote)
   }
-  return { symbol, price, previousClose }
+  return quotes
 }

@@ -36,6 +36,7 @@ module.exports = async function checkBackPaths({ page, items, choose, back, send
       localStorage.removeItem('lastChart')
     }, count)
     await page.reload()
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.items?.length)
     await home()
   }

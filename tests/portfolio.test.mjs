@@ -367,7 +367,7 @@ test('remembering during live quotes persists the unestimated imported statement
   assert.equal(harness.view.current?.holdings[0].value, 220)
 
   const remember = harness.elements.get('rememberPortfolio')
-  assert.equal(remember.checked, true, 'legacy stored portfolios opt in automatically')
+  assert.equal(remember.checked, true, 'saving is on unless the user turned it off')
   remember.checked = false
   remember.fire('change')
   assert.equal(harness.localStorage.getItem(portfolioStorageKey), null)
@@ -392,6 +392,7 @@ test('Finnhub connect and stop flows never write the key to local or session sto
   const secret = 'abc123FinnhubUnitSecret'
   const quoteTime = Math.floor(Date.now() / 1000)
   t.mock.method(globalThis, 'fetch', async () => Response.json({ c: 110, pc: 105, t: quoteTime }))
+  harness.view.start()
   harness.localStorage.writes.length = 0
   harness.sessionStorage.writes.length = 0
 
@@ -499,6 +500,7 @@ async function portfolioHarness(t, { stored } = {}) {
   if (stored !== undefined) {
     environment.localStorage.entries.set(portfolioStorageKey, JSON.stringify(stored))
   }
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [] }))
   const live = await import('../src/live.ts')
   live.setKey('')
   const { portfolio } = await import('../src/portfolio.ts')
@@ -637,6 +639,7 @@ function createFakeDocument() {
   }
   const elements = new Map()
   const document = {
+    addEventListener() {},
     body: new FakeElement('body'),
     createElement(tagName) {
       const element = new FakeElement(tagName)

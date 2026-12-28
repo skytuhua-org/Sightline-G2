@@ -3,6 +3,7 @@ import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { bindStockAutocomplete } from './autocomplete.ts'
 import { findMarket } from './search.ts'
 import { fetchStockQuote, lookupStockEntry, normalizeTicker } from './stocks.ts'
+import { favoritesKey, load as loadSaved, save as store } from './storage.ts'
 import { startVoiceCapture, voiceEnabled, type VoiceCaptureSession } from './voice.ts'
 
 export interface Favorite {
@@ -15,9 +16,6 @@ export interface FavoritesVoiceHooks {
   onNeedVoiceKey: () => void
   onAdded?: (symbol: string) => void
 }
-
-type StorageAccess = Pick<Storage, 'getItem' | 'setItem'>
-const storageKey = 'sightline.favorites'
 
 function normalize(value: unknown): Favorite | undefined {
   if (!value || typeof value !== 'object' || !('provider' in value) || !('symbol' in value)) return
@@ -34,10 +32,10 @@ function key(item: Favorite) {
   return item.provider + ':' + item.symbol.trim().toUpperCase()
 }
 
-function load(storage?: StorageAccess) {
+function load() {
   const favorites = new Map<string, Favorite>()
   try {
-    const saved: unknown = JSON.parse((storage ?? localStorage).getItem(storageKey) ?? '[]')
+    const saved: unknown = JSON.parse(loadSaved(favoritesKey) ?? '[]')
     if (Array.isArray(saved)) {
       for (const value of saved) {
         const item = normalize(value)
@@ -59,8 +57,8 @@ function button(text: string, label: string, action: () => void) {
   return control
 }
 
-export function createFavorites(storage?: StorageAccess) {
-  const items = load(storage)
+export function createFavorites() {
+  const items = load()
   let changed: (() => void) | undefined
   let updateSelection: (() => void) | undefined
   let persistent = true
@@ -74,13 +72,11 @@ export function createFavorites(storage?: StorageAccess) {
   }
 
   function save() {
-    try {
-      const target = storage ?? localStorage
-      target.setItem(storageKey, JSON.stringify(items))
-      persistent = true
-    } catch {
+    persistent = true
+    store(favoritesKey, JSON.stringify(items), () => {
       persistent = false
-    }
+      changed?.()
+    })
     changed?.()
   }
 

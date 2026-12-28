@@ -85,6 +85,7 @@ async function check() {
       return route.abort()
     })
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await page.waitForSelector('main:not([inert])')
 
     assert.equal(await page.locator('#notice').evaluate(node => ({
       hidden: node.hidden, display: getComputedStyle(node).display,

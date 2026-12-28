@@ -45,13 +45,14 @@ async function check() {
     })
     await page.route(/^https:/, route => route.abort())
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await page.waitForSelector('main:not([inert])')
 
     async function importCsv(name, text) {
       await page.setInputFiles('#statement', { name, mimeType: 'text/csv', buffer: Buffer.isBuffer(text) ? text : Buffer.from(text) })
     }
     async function waitForSymbol(symbol) {
-      await page.waitForFunction(wanted => Array.from(document.querySelectorAll('#positions .position'))
-        .some(row => row.textContent.includes(wanted)), symbol)
+      await page.waitForFunction(wanted => !document.querySelector('#portfolioNote').textContent.includes('Default portfolio') &&
+        Array.from(document.querySelectorAll('#positions .position')).some(row => row.textContent.includes(wanted)), symbol)
     }
     async function clearPortfolio() {
       const rows = await page.locator('#positions .position').count()
@@ -59,20 +60,20 @@ async function check() {
       assert.equal((await page.textContent('#clearStatement')).trim(), 'Confirm clear')
       assert.equal(await page.locator('#positions .position').count(), rows, 'first clear click must not remove positions')
       await page.click('#clearStatement')
-      await page.waitForFunction(() => !document.querySelector('#positions').children.length)
+      await page.waitForFunction(() => document.querySelector('#portfolioNote').textContent.includes('Default portfolio'))
       assert.equal((await page.textContent('#clearStatement')).trim(), 'Clear portfolio')
     }
 
     // The first-run empty state opens directly on Home with broker-neutral copy.
     await page.waitForFunction(() => window.g2Items?.length && window.EvenAppBridge)
-    assert.match(await page.evaluate(() => window.g2Texts), /No portfolio/i)
+    assert.match(await page.evaluate(() => window.g2Texts), /default portfolio/i)
     assert.doesNotMatch(await page.evaluate(() => window.g2Texts), /IBKR/i)
     const help = page.locator('#importHelp')
     const formats = page.locator('#supportedFormats')
     assert.equal(await formats.evaluate(node => node.open), false)
     assert.equal((await formats.locator('summary').innerText()).trim(), 'Supported CSV formats')
     assert.ok(await formats.locator('summary').evaluate(node => node.getBoundingClientRect().height >= 44))
-    assert.equal(await page.textContent('#portfolioNote'), 'No portfolio imported.')
+    assert.match(await page.textContent('#portfolioNote'), /^Default portfolio · USD · One share of each · Import your own/)
     const visibleHelp = (await help.innerText()).replace(/\s+/g, ' ')
     assert.match(visibleHelp, /Import an IBKR Activity CSV, Flex XML, or brokerage CSV/i)
     assert.match(visibleHelp, /Positions CSVs are preferred; trade-history imports are estimates/i)
@@ -92,7 +93,7 @@ async function check() {
     assert.match(copy, /save Questrade XLSX files as CSV first/i)
     assert.match(copy, /tastytrade, TradeStation, and Moomoo positions are unverified/i)
     assert.match(copy, /files are parsed on this device/i)
-    assert.match(copy, /stays? in memory unless/i)
+    assert.match(copy, /saved only on this phone/i)
     for (const broker of ['Fidelity', 'Schwab', 'Robinhood', 'Webull', 'tastytrade', 'Firstrade', 'Moomoo', 'Questrade', 'TradeStation']) {
       assert.ok(copy.includes(broker), broker + ' missing from import copy')
     }
@@ -104,19 +105,19 @@ async function check() {
     await page.waitForFunction(() => /xls/i.test(document.querySelector('#portfolioNote').textContent))
     assert.equal(await page.textContent('#portfolioNote'), 'Excel xls files are not supported. Save or export the data as CSV instead.')
     assert.equal(await page.locator('#mapping').isHidden(), true)
-    assert.equal(await page.locator('#positions .position').count(), 0)
+    assert.equal(await page.locator('#positions .position').count(), 10, 'the default portfolio stays')
 
     await importCsv('positions.xlsx', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00]))
     await page.waitForFunction(() => /xlsx/i.test(document.querySelector('#portfolioNote').textContent))
     assert.match(await page.textContent('#portfolioNote'), /not supported/i)
     assert.equal(await page.locator('#mapping').isHidden(), true)
-    assert.equal(await page.locator('#positions .position').count(), 0)
+    assert.equal(await page.locator('#positions .position').count(), 10, 'the default portfolio stays')
 
     await importCsv('statement.pdf', '%PDF-1.7\n1 0 obj\nendobj\n%%EOF')
     await page.waitForFunction(() => document.querySelector('#portfolioNote').textContent.includes('PDF'))
     assert.match(await page.textContent('#portfolioNote'), /not supported/i)
     assert.equal(await page.locator('#mapping').isHidden(), true)
-    assert.equal(await page.locator('#positions .position').count(), 0)
+    assert.equal(await page.locator('#positions .position').count(), 10, 'the default portfolio stays')
 
     // Invalid UTF-8 broker files fall back to Windows-1252 instead of mojibake.
     const cp1252Csv = Buffer.concat([
@@ -129,10 +130,10 @@ async function check() {
     assert.equal((await page.textContent('#positions')).includes('�'), false)
     await clearPortfolio()
 
-    // Portfolio persistence is opt-in. The default unchecked state keeps a
-    // successful import in memory without writing positions to device storage.
-    assert.equal(await page.locator('#rememberPortfolio').count(), 1)
-    assert.equal(await page.locator('#rememberPortfolio').isChecked(), false)
+    // Saving is on by default. Switching it off keeps a successful import in
+    // memory without writing positions to device storage.
+    assert.equal(await page.locator('#rememberPortfolio').isChecked(), true)
+    await page.uncheck('#rememberPortfolio')
     assert.ok(await page.locator('#rememberPortfolioLabel').evaluate(node => node.getBoundingClientRect().height >= 44))
     await importCsv('fidelity.csv', fidelityPositions)
     await waitForSymbol('AAPL')
@@ -222,6 +223,7 @@ async function check() {
       }))
     })
     await page.reload()
+    await page.waitForSelector('main:not([inert])')
     await waitForSymbol('MSFT')
     assert.equal(await page.locator('#rememberPortfolio').isChecked(), true)
     assert.doesNotMatch(await page.textContent('#positions'), /AAPL|BAD/)
@@ -236,17 +238,17 @@ async function check() {
       localStorage.setItem('sightline.portfolio.v1', JSON.stringify(stored))
     })
     await page.reload()
-    await page.waitForFunction(() => document.querySelector('#portfolioNote').textContent.includes('No portfolio imported.'))
-    assert.equal(await page.locator('#positions .position').count(), 0)
-    assert.doesNotMatch(await page.textContent('#positions'), /MSFT|AAPL/)
+    await page.waitForSelector('main:not([inert])')
+    await page.waitForFunction(() => document.querySelector('#portfolioNote').textContent.includes('Default portfolio'))
+    assert.doesNotMatch(await page.textContent('#balances'), /500/)
 
     // A malformed container is rejected safely and leaves the broker-neutral empty state.
     await page.evaluate(() => localStorage.setItem('sightline.portfolio.v1',
       '{"period":"2026-12-11","currency":7,"holdings":[],"net":null,"daily":null,"unrealized":null,"realized":null,"cash":null,"buyingPower":null,"available":null,"excess":null,"margin":null}'))
     await page.reload()
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.g2Items?.length && window.EvenAppBridge)
-    assert.match(await page.evaluate(() => window.g2Texts), /No portfolio/i)
-    assert.equal(await page.locator('#positions .position').count(), 0)
+    assert.match(await page.evaluate(() => window.g2Texts), /default portfolio/i)
 
     // Persistence failure is visible but does not discard the successfully imported in-memory portfolio.
     await page.evaluate(() => {
@@ -256,6 +258,9 @@ async function check() {
         if (key === 'sightline.portfolio.v1') throw new DOMException('Storage is full', 'QuotaExceededError')
         return original.call(this, key, value)
       }
+      const host = window.flutter_inappwebview
+      const answer = host.callHandler
+      host.callHandler = (name, request) => JSON.parse(request).method === 'setLocalStorage' ? false : answer(name, request)
     })
     await page.check('#rememberPortfolio')
     await importCsv('fidelity.csv', fidelityPositions)

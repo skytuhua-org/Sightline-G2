@@ -1,12 +1,14 @@
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import type { MenuPage } from './menu.ts'
 import { parseFlex, syncFlex } from './flex.ts'
-import { canvas, message } from './display.ts'
+import { canvas } from './display.ts'
+import { defaultPortfolio } from './defaultPortfolio.ts'
 import { enabled, estimate, setKey, stopQuotes, watch } from './live.ts'
 import { chartSymbol, hasUSChart, type Amount, type Holding, type Portfolio } from './statement.ts'
 import { parseMappedPositionsCsv, UnknownBrokerCsvError, type ColumnMapping } from './brokers.ts'
 import { removeHolding, upsertHolding, type HoldingInput } from './holdingEntry.ts'
 import { mountPortfolioAdd } from './portfolioAdd.ts'
+import { load, portfolioKey, rememberKey, save } from './storage.ts'
 import {
   hasOle2CompoundFileSignature, hasZipArchiveSignature, labelFlexPortfolio, parseCsvImport, portfolioContext,
   portfolioForStorage, suggestedMapping, validateStoredPortfolioDetailed
@@ -115,48 +117,47 @@ export function portfolio(
   const filter = el('filter') as HTMLInputElement
   const filterLabel = el('filterLabel')
   const positions = el('positions')
-  const storageKey = 'sightline.portfolio.v1'
   const remember = el('rememberPortfolio') as HTMLInputElement
   let current: Portfolio | undefined
   let statement: Portfolio | undefined
   let renderedBalancesKey: string | undefined
   let renderedPositionsKey: string | undefined
   let storageNotice = ''
-  let storedText: string | null | undefined
+  let importError = ''
+  const defaults = defaultPortfolio(() => refresh())
   try {
-    storedText = localStorage.getItem(storageKey)
-    remember.checked = storedText !== null
+    const storedText = load(portfolioKey)
+    remember.checked = load(rememberKey) !== 'off'
     const stored = validateStoredPortfolioDetailed(JSON.parse(storedText || 'null'))
     statement = stored.portfolio
-    if (storedText !== null && !statement) localStorage.removeItem(storageKey)
+    if (storedText !== null && !statement) save(portfolioKey, null)
     if (stored.droppedHoldings) storageNotice = 'Some saved positions could not be restored.'
   } catch {
-    if (storedText != null) {
-      try { localStorage.removeItem(storageKey) } catch {}
-    }
+    save(portfolioKey, null)
   }
-  function persist(data: Portfolio | undefined) {
-    try {
-      if (!remember.checked) localStorage.removeItem(storageKey)
-      else if (data) localStorage.setItem(storageKey, JSON.stringify(portfolioForStorage(data)))
-      else localStorage.removeItem(storageKey)
-      storageNotice = ''
-      return true
-    } catch {
-      // A failed setItem leaves any previous value intact. Remove it best-effort
-      // so an older portfolio cannot silently reappear on the next launch.
-      try { localStorage.removeItem(storageKey) } catch {}
-      storageNotice = remember.checked && data
+  function persist() {
+    storageNotice = ''
+    const failed = () => {
+      storageNotice = remember.checked && statement
         ? 'Open in memory, but not saved on this device.'
         : 'Portfolio storage could not be updated on this device.'
-      return false
+      if (current) note.textContent = noteFor(current)
     }
+    let text: string | null = null
+    try {
+      if (remember.checked && statement) text = JSON.stringify(portfolioForStorage(statement))
+    } catch { failed() }
+    save(portfolioKey, text, failed)
   }
   function noteFor(data: Portfolio) {
-    return portfolioContext(data) + (storageNotice ? ' · ' + storageNotice : '')
+    if (importError) return importError
+    const hint = statement ? '' : ' · One share of each' + (defaults.day ? ', prices from ' + defaults.day : '') +
+      ' · Import your own to replace it'
+    return portfolioContext(data) + hint + (storageNotice ? ' · ' + storageNotice : '')
   }
   remember.addEventListener('change', () => {
-    persist(statement ?? current)
+    save(rememberKey, remember.checked ? 'on' : 'off')
+    persist()
     if (current) note.textContent = noteFor(current)
   })
   let page = 0
@@ -209,11 +210,11 @@ export function portfolio(
       return priceKey.focus()
     }
     configure(key)
-    if (statement) track(statement)
+    refresh()
   }
   el('stopPrices').onclick = () => {
     configure('')
-    if (statement) show(statement)
+    refresh()
     onReplace()
   }
   window.addEventListener('pagehide', () => configure(''))
@@ -295,7 +296,7 @@ export function portfolio(
     current = data
     page = Math.min(page, statsPageCount(data) - 1)
     note.textContent = noteFor(data)
-    el('importHelp').hidden = true
+    el('importHelp').hidden = !!statement
     const balanceMetrics = metrics(data)
     const balancesKey = JSON.stringify(balanceMetrics)
     if (balancesKey !== renderedBalancesKey) {
@@ -332,9 +333,10 @@ export function portfolio(
       const total = document.createElement('strong')
       total.textContent = format(['Value', row.value])
       const change = document.createElement('span')
-      change.textContent = format(['Unrealized', row.unrealized, true])
-      change.setAttribute('aria-label', 'Unrealized P&L ' + change.textContent)
-      if (row.unrealized) change.className = row.unrealized > 0 ? 'gain' : 'loss'
+      const moved = statement ? row.unrealized : row.daily ?? null
+      change.textContent = format(['Unrealized', moved, true])
+      change.setAttribute('aria-label', (statement ? 'Unrealized P&L ' : 'Day change ') + change.textContent)
+      if (moved) change.className = moved > 0 ? 'gain' : 'loss'
       value.append(total, change)
       summary.append(name, value)
       const info = document.createElement('p')
@@ -396,6 +398,7 @@ export function portfolio(
     addController.cancelActiveVoice()
     priceKey.value = ''
     stopQuotes()
+    defaults.stop()
     active = false
     cancelSync()
     hideMapping()
@@ -406,9 +409,11 @@ export function portfolio(
     if (!active) return
     el('clearStatement').hidden = !statement
     el('showMovers').hidden = !statement?.period || !statement.holdings.some(hasUSChart)
-    if (statement) return track(statement)
-    note.textContent = 'No portfolio imported.'
-    render(message('No portfolio yet', 'Sync or import on your phone · Tap for menu'), 'Waiting for portfolio')
+    const data = statement ?? defaults.data
+    defaults.stop()
+    // Live quotes only need the default prices once, as a base.
+    if (!statement && !(enabled() && data.net !== null)) void defaults.start()
+    track(data)
   }
 
   let unmappedCsv = ''
@@ -493,8 +498,9 @@ export function portfolio(
     cancelSync()
     flex.open = false
     hideMapping()
+    importError = ''
     statement = data
-    persist(statement)
+    persist()
     csv.value = ''
     paste.open = false
     filter.value = ''
@@ -514,6 +520,7 @@ export function portfolio(
   async function importStatement(input: Blob) {
     cancelSync()
     hideMapping()
+    importError = ''
     let text = ''
     let mappingShown = false
     try {
@@ -534,11 +541,12 @@ export function portfolio(
       if (error instanceof UnknownBrokerCsvError && error.headers.length) {
         unmappedCsv = text
         showMapping(error.headers)
-        note.textContent = error.message + ' Choose the position columns below.'
+        importError = error.message + ' Choose the position columns below.'
         mappingShown = true
       } else {
-        note.textContent = error instanceof Error ? error.message : 'Unable to import portfolio file.'
+        importError = error instanceof Error ? error.message : 'Unable to import portfolio file.'
       }
+      note.textContent = importError
     }
     if (!mappingShown) window.scrollTo(0, 0)
   }
@@ -565,8 +573,9 @@ export function portfolio(
     resetClearConfirmation()
     cancelSync()
     configure('')
+    importError = ''
     statement = undefined
-    persist(undefined)
+    persist()
     hideMapping()
     csv.value = ''
     filter.value = ''
@@ -582,11 +591,11 @@ export function portfolio(
   }
   return {
     stop,
-    pause() { cancelSync(); addController.cancelActiveVoice() },
+    pause() { cancelSync(); defaults.stop(); addController.cancelActiveVoice() },
     addHolding,
     promptForVoiceKey: () => addController.promptForVoiceKey(),
     prefillHolding: (symbol: string, latestPrice?: number) => addController.prefill(symbol, latestPrice),
-    get current() { return current ?? statement },
+    get current() { return current ?? statement ?? defaults.data },
     get statement() { return statement },
     start() { active = true; refresh() }
   }
