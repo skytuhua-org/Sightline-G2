@@ -120,9 +120,19 @@ export function wordsToDigits(input: string): string {
   return out.join('')
 }
 
+const holdingWords = new Set(('add buy bought get have own i my me it the a an of at for in is to and each per share shares sh shs ' +
+  'unit units quantity qty number price cost paid average dollar dollars cent cents usd dozen half more another please ' +
+  'stock stocks position portfolio holding holdings ok okay yes um uh').split(' '))
+
+// Words that are neither numbers nor part of "10 shares at 135" are probably a stock this app does not know.
+export function hasUnknownWords(text: string) {
+  return (text.toLowerCase().match(/[a-z]+/g) ?? []).some(word => !holdingWords.has(word) && !isNumberToken(word))
+}
+
 // Drop thousands separators, then keep other punctuation as ";" because it separates numbers.
 function tidy(text: string) {
   return text
+    .replace(/\b\d{1,2}:\d{2}\b/g, 'unclear') // "1:35" may be $1.35 or $135.
     .replace(/(\d),(?=\d{3}(?!\d))/g, '$1')
     .replace(/\s*¢/g, ' cents')
     .replace(/(^|[\s$])\.(?=\d)/g, (_, before) => before + '0.')
@@ -162,7 +172,7 @@ function digitize(text: string) {
 // A holding is saved from what was heard, so a number with anything left over is asked for, not guessed.
 const leftoverNumber = new RegExp([
   '\\?',
-  '\\b(?:point|cents?|hundred|thousand|million|billion|dozen|half|quarters?|thirds?|a dollar)\\b',
+  '\\b(?:point|cents?|hundred|thousand|million|billion|dozen|half|quarters?|thirds?|a dollar|unclear)\\b',
   '\\d[kmb]\\b',
   '\\d and \\$?\\d',
   '\\bdollars?(?: and)? \\$?\\d',
@@ -316,11 +326,27 @@ export interface VoiceCaptureOptions {
   source?: 'glasses' | 'phone' | 'auto'
   onInterim?: (transcript: string) => void
   onAutoFinish?: (transcriptPromise: Promise<string>) => void
+  onCancel?: () => void
 }
 
 export interface VoiceCaptureSession {
   finish: () => Promise<string>
   cancel: () => void
+}
+
+// A host that never answers must not leave the button waiting for good.
+function openMicrophone(bridge: NonNullable<VoiceCaptureOptions['bridge']>, source: AudioInputSource) {
+  return new Promise<boolean>((resolve, reject) => {
+    let late = false
+    const timer = setTimeout(() => {
+      late = true
+      reject(Error('The microphone did not respond. Try again.'))
+    }, maxCaptureMs)
+    bridge.audioControl(true, source).then(opened => {
+      if (late && opened && !latestCapture) void bridge.audioControl(false).catch(() => false)
+      resolve(opened)
+    }, reject).finally(() => clearTimeout(timer))
+  })
 }
 
 export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Promise<VoiceCaptureSession> {
@@ -361,20 +387,23 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
       pushAudio(audio.audioPcm, audio.audioPcm.byteLength)
     })
     try {
-      let opened = await bridge.audioControl(true, inputSource)
+      let opened = await openMicrophone(bridge, inputSource)
       if (!opened && mode === 'auto' && capture === captureStops) {
         inputSource = 'phone' as AudioInputSource
-        opened = await bridge.audioControl(true, inputSource)
+        opened = await openMicrophone(bridge, inputSource)
       }
       if (!opened && capture === captureStops) throw Error('Microphone unavailable. Check Even Hub microphone permission.')
     } catch (error) {
       unsubscribe()
+      if (capture === latestCapture) latestCapture = 0
       throw error
     }
     releaseMic = async () => {
       unsubscribe()
       // A newer capture now owns the one microphone switch.
-      if (capture === latestCapture) await bridge.audioControl(false).catch(() => false)
+      if (latestCapture && capture !== latestCapture) return
+      latestCapture = 0
+      void bridge.audioControl(false).catch(() => false)
     }
   } else {
     if (!globalThis.navigator?.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
@@ -472,6 +501,7 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
         : 'Deepgram connection closed before audio could be sent.'))
       return
     }
+    if (!ending && !cancelled) rejectClose(Error('The voice connection was lost. Try again.'))
     resolveClose()
   }
 
@@ -484,12 +514,12 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
 
   async function finish(): Promise<string> {
     if (finishPromise) return finishPromise
-    closed = true
     clearTimeout(autoTimer)
     if (activeCancel === cancel) activeCancel = undefined
     finishPromise = (async () => {
       try {
-        await releaseMic()
+        await releaseMic() // The recorder hands over its last piece of audio here.
+        closed = true
         if (cancelled) throw Error('Voice input cancelled.')
         if (!totalBytes) {
           socket?.close()
@@ -528,6 +558,7 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
     void releaseMic()
     try { socket?.close() } catch {}
     resolveClose()
+    options.onCancel?.()
   }
 
   activeCancel = cancel

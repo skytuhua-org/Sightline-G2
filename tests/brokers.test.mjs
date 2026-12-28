@@ -773,3 +773,48 @@ Buy,US.AAPL250926C235000,Apple derivative,Filled,1@2.00,1,2.00,"Sep 2, 2026 09:4
   assert.equal(portfolio.holdings[0].symbol, 'SOFI')
   assert.match(portfolio.source?.label ?? '', /unsupported rows skipped/i)
 })
+
+test('a trade history is refused instead of being added up as holdings', () => {
+  const trades = 'Date,Type,Symbol,Quantity,Price\n2026-01-02,Buy,AAPL,10,100\n2026-02-02,Sell,AAPL,4,120'
+  assert.throws(() => parseBrokerCsv(trades), /trade history/i)
+  const mapping = { symbol: 'Symbol', quantity: 'Quantity', price: 'Price' }
+  assert.throws(() => parseMappedPositionsCsv(trades.replace('Type', 'Action'), mapping), /trade history/i)
+  assert.throws(() => parseMappedPositionsCsv('Symbol,Side,Quantity,Price\nTSLA,Short,10,250', mapping), /short/i)
+  const held = parseMappedPositionsCsv('Symbol,Type,Quantity,Price\nTSLA,Margin,10,250', mapping)
+  assert.equal(held.holdings[0].quantity, 10)
+})
+
+const fidelity = rows => 'Account Number,Account Name,Symbol,Description,Quantity,Last Price,Current Value,Type\n' + rows.join('\n')
+
+test('funds whose names look like options or cash are kept', () => {
+  const { holdings } = parseBrokerCsv(fidelity([
+    'Z1,Ind,QYLD,GLOBAL X NASDAQ 100 COVERED CALL ETF,1000,$17,"$17,000",Cash',
+    'Z1,Ind,USD,PROSHARES ULTRA SEMICONDUCTORS,100,$90,"$9,000",Margin',
+    'Z1,Ind,CASH,PATHWARD FINANCIAL INC,10,$80,$800,Margin',
+    'Z1,Ind,SGVT,SCHWAB GOVERNMENT MONEY MARKET ETF,100,$100,"$10,000",Cash',
+    'Z1,Ind,FXAIX,FIDELITY 500 INDEX FUND,10,$200,"$2,000",Cash',
+    'Z1,Ind,BRK/B,BERKSHIRE HATHAWAY,2,$500,"$1,000",Cash',
+    'Z1,Ind,SPAXX**,FIDELITY GOVERNMENT MONEY MARKET,500,$1,$500,Cash'
+  ]))
+  assert.deepEqual(holdings.map(row => row.symbol), ['QYLD', 'USD', 'CASH', 'SGVT', 'FXAIX', 'BRK B'])
+  assert.equal(holdings[4].usListing, undefined, 'mutual funds have no chart')
+  assert.equal(looksOptionSymbol('AAPL', 'AAPL JAN 16 2027 150 CALL'), true)
+})
+
+test('ordinary dividends do not block a trade history', () => {
+  const robinhood = 'Activity Date,Process Date,Settle Date,Instrument,Description,Trans Code,Quantity,Price,Amount\n' +
+    '1/2/2026,1/2/2026,1/3/2026,ET,Energy Transfer LP,Buy,100,$17,($1700)\n'
+  const { holdings } = parseBrokerCsv(robinhood +
+    '2/19/2026,2/19/2026,2/19/2026,ET,Cash Div: 100 shares at 0.33 Energy Transfer LP,CDIV,,,$33.00')
+  assert.equal(holdings[0].quantity, 100)
+  assert.throws(() => parseBrokerCsv(robinhood +
+    '2/19/2026,2/19/2026,2/19/2026,ET,Energy Transfer LP ACAT transfer,ACATO,100,,'), /corporate action/i)
+})
+
+test('a large unrecognized CSV is rejected quickly', () => {
+  const row = Array.from({ length: 12 }, (_, i) => 'value ' + i).join(',')
+  const text = 'a,b,c,d,e,f,g,h,i,j,k,l\n' + (row + '\n').repeat(40_000)
+  const started = performance.now()
+  assert.throws(() => parseBrokerCsv(text), UnknownBrokerCsvError)
+  assert.ok(performance.now() - started < 3000, 'took ' + Math.round(performance.now() - started) + ' ms')
+})

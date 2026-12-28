@@ -17,7 +17,7 @@ export function overviewSymbols(holdings: Holding[]) {
 export function dailyQuote(bars: Candle[]) {
   const close = bars.at(-1)!.close
   const previous = bars.at(-2)!.close
-  const change = (close / previous - 1) * 100
+  const change = Number(((close / previous - 1) * 100).toFixed(2))
   return {
     close: '$' + close.toFixed(2),
     change: (change > 0 ? '+' : '') + change.toFixed(2) + '%',
@@ -124,8 +124,8 @@ export function marketOverview(list: HTMLElement, show: (frame: HTMLCanvasElemen
       const symbols = overviewSymbols(holdings)
       index = Math.min(index, symbols.length - 1)
       const remaining = nextRefresh - Date.now()
-      if (remaining > 0 && rows.length === symbols.length &&
-          rows.every((row, i) => row.quote && row.symbol === symbols[i])) {
+      if (remaining > 0 && rows.length === symbols.length && rows.some(row => row.quote) &&
+          rows.every((row, i) => row.symbol === symbols[i])) {
         if (!rendered) draw()
         timer = window.setTimeout(() => load(symbols), remaining)
         return

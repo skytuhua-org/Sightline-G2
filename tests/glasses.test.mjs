@@ -88,7 +88,11 @@ function setup(t, rejectPatch = false, hangMethod) {
       }
     }
   }
-  t.after(() => {
+  t.after(async () => {
+    // Exit, then let a call left hanging time out, so it does not hold up the next test.
+    host.emit?.({ sysEvent: { eventType: Event.SYSTEM_EXIT_EVENT } })
+    clock.advance(8000)
+    await flushGlasses()
     delete globalThis.window
     delete globalThis.document
   })
@@ -557,4 +561,34 @@ test('a late-settling timed-out patch invalidates recovery state and resends the
   await flushGlasses()
   assert.equal(layouts.length, 3)
   assert.ok(layouts.at(-1).textObject.some(text => text.content === '$9'))
+})
+
+test('a tap made while a new list is being drawn does not act on the new list', async t => {
+  const { display, host, actions } = setup(t)
+  await drain()
+  let finish
+  host.rebuildPageContainer = () => new Promise(resolve => { finish = () => resolve(true) })
+  display.showList({ ...page, items: ['MSFT', 'AMD', 'META'] })
+  await drain()
+  host.emit({ listEvent: { eventType: Event.CLICK_EVENT, currentSelectItemIndex: 1 } })
+  assert.deepEqual(actions, [], 'the finger was on the old list')
+  finish()
+  await flushGlasses()
+  host.emit({ listEvent: { eventType: Event.CLICK_EVENT, currentSelectItemIndex: 1 } })
+  assert.deepEqual(actions, [{ select: 1 }])
+})
+
+test('an identical page that arrives while drawing is not drawn twice', async t => {
+  const { display, host, layouts } = setup(t)
+  await drain()
+  const next = { ...page, items: ['MSFT', 'AMD'] }
+  const rebuild = host.rebuildPageContainer
+  host.rebuildPageContainer = async function (config) {
+    display.showList(structuredClone(next))
+    host.rebuildPageContainer = rebuild
+    return rebuild.call(this, config)
+  }
+  display.showList(next)
+  await flushGlasses()
+  assert.equal(layouts.length, 2)
 })

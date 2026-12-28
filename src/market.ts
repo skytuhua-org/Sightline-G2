@@ -51,11 +51,25 @@ function lookbackDays(minutes: number) {
   }
 }
 
-export async function stockHistory(symbol: string, minutes: number, signal?: AbortSignal) {
+type History = Awaited<ReturnType<typeof stockHistory>>
+const recent = new Map<string, { until: number, history: History }>()
+
+// Swiping back to a stock should not wait for the same bars again. Shorter than the minute refresh.
+export async function recentHistory(symbol: string, minutes: number, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const key = symbol + ' ' + minutes
+  const saved = recent.get(key)
+  if (saved && saved.until > Date.now()) return saved.history
+  const history = await stockHistory(symbol, minutes, signal)
+  for (const [old, { until }] of recent) if (until <= Date.now()) recent.delete(old)
+  recent.set(key, { until: Date.now() + 50_000, history })
+  return history
+}
+
+export async function stockHistory(symbol: string, minutes: number, signal?: AbortSignal, days = lookbackDays(minutes)) {
   const frame = timeframeByMinutes.get(minutes)
   if (!frame || !/^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol)) throw Error('Unsupported US stock or interval.')
   const today = new Date()
-  const days = lookbackDays(minutes)
   const start = new Date(today.getTime() - days * 86400000)
   const params = new URLSearchParams({
     timeframe: frame, limit: '1000', start: start.toISOString().slice(0, 10), end: today.toISOString().slice(0, 10)

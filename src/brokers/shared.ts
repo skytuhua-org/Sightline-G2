@@ -77,9 +77,16 @@ export function csvColumnHeaders(text: string): string[] {
   return trimEnd(fallback)
 }
 
+const canonNames = new Map<string, string>()
+
+// Every broker format tries every row of the file as its header, so compare first letters before the slow clean-up.
 export function indexFor(headers: string[], name: string) {
-  const wanted = canon(name)
-  return headers.findIndex(header => canon(header) === wanted)
+  let wanted = canonNames.get(name)
+  if (wanted === undefined) canonNames.set(name, wanted = canon(name))
+  return headers.findIndex(header => {
+    const first = header.search(/[a-z0-9]/i)
+    return header.charAt(first).toLowerCase() === wanted.charAt(0) && canon(header) === wanted
+  })
 }
 
 export function firstIndex(headers: string[], names: string[]) {
@@ -164,7 +171,8 @@ export function parseDateTime(raw: string) {
     return hour
   }
   if (/^\d{4}-\d{2}-\d{2}T\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)) {
-    const timestamp = Date.parse(text)
+    // Safari rejects an offset without a colon, such as -0500.
+    const timestamp = Date.parse(text.replace(/([+-]\d{2})(\d{2})$/, '$1:$2'))
     if (Number.isFinite(timestamp)) return timestamp
   }
   let match = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/)
@@ -192,8 +200,8 @@ export function validTime(year: number, month: number, day: number, hour: number
 
 export function normalizeSymbol(raw: string) {
   const symbol = raw.trim().toUpperCase().replace(/\s+/g, ' ')
-  if (/^BRK[.\- ]A$/.test(symbol)) return 'BRK A'
-  if (/^BRK[.\- ]B$/.test(symbol)) return 'BRK B'
+  if (/^BRK[./\- ]A$/.test(symbol)) return 'BRK A'
+  if (/^BRK[./\- ]B$/.test(symbol)) return 'BRK B'
   return symbol
 }
 
@@ -205,7 +213,8 @@ export function looksOptionSymbol(symbol: string, description = '') {
   if (marketPrefixed && validTime(2000 + Number(marketPrefixed[1]), Number(marketPrefixed[2]), Number(marketPrefixed[3]), 0, 0, 0) !== null) return true
   if (/^[A-Z]+\d{1,2}(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d{2}[CP]\d/.test(compact)) return true
   if (/\d/.test(symbol) && /(?:\s|_)(CALL|PUT|[CP])(?:\.\d+)?$/i.test(symbol.trim())) return true
-  return /\b(CALL|PUT)\b/.test(description.toUpperCase()) && /\d/.test(description)
+  // "Nasdaq 100 Covered Call ETF" is a fund, not an option.
+  return /\b(CALL|PUT)\b/.test(description.toUpperCase().replace(/\bCOVERED CALLS?\b/g, '')) && /\d/.test(description)
 }
 
 export function cashLikeSecurity(symbol: string, description = '', securityType = '') {
@@ -213,12 +222,12 @@ export function cashLikeSecurity(symbol: string, description = '', securityType 
   if (/^(SPAXX|FDRXX|FZFXX|FCASH|SWVXX|SNVXX|VMFXX)$/.test(compact)) return true
   const type = canon(securityType)
   if (type === 'cash' || type.includes('money market') || type === 'cash cash investments') return true
-  return /\b(money market|cash sweep|bank sweep|held in cash)\b/i.test(description)
+  return /\b(money market|cash sweep|bank sweep|held in cash)\b/i.test(description) && !/\bETF\b/i.test(description)
 }
 
 export function plainEquityLike(symbol: string) {
   if (looksOptionSymbol(symbol)) return false
-  if (/^[A-Z]{5}X$/.test(symbol)) return false
+  if (/^[A-Z]{4}X$/.test(symbol)) return false // US mutual funds
   return /^[A-Z][A-Z0-9.]{0,11}(?: [AB])?$/.test(symbol)
 }
 

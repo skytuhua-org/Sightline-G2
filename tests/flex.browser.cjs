@@ -32,11 +32,14 @@ async function test() {
       '<Response><ErrorCode>1019</ErrorCode></Response>', report
     ]
     await page.route(/^https:/, route => {
-      requests.push(new URL(route.request().url()))
+      const url = new URL(route.request().url())
+      if (url.hostname === 'fintable.io') return route.abort()
+      requests.push(url)
       const body = responses.shift()
       return body ? route.fulfill({ body, contentType: 'text/plain', headers: { 'Access-Control-Allow-Origin': '*' } }) : route.abort()
     })
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await page.waitForSelector('main:not([inert])')
     const flexCopy = (await page.locator('#flex').textContent()).replace(/\s+/g, ' ')
     assert.match(flexCopy, /successful sync replaces the portfolio saved on this device/i)
     assert.match(flexCopy, /Never enter your IBKR password/i)
@@ -60,14 +63,12 @@ async function test() {
         type: 'sysEvent', jsonData: { eventType }
       }), eventType)
     }
-    await page.waitForSelector('#positions .position')
+    await page.waitForFunction(() => document.querySelector('#portfolioNote').textContent.includes('IBKR Flex snapshot'))
     assert.match(await page.textContent('#portfolioNote'), /IBKR Flex snapshot/)
     assert.match(await page.textContent('#portfolioNote'), /2026-12-11/)
     assert.match(await page.textContent('#balances'), /12,345/)
     assert.match(await page.textContent('#positions'), /AAPL/)
     assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true)
-    assert.equal(await page.evaluate(() => localStorage.getItem('sightline.portfolio.v1')), null)
-    await page.check('#rememberPortfolio')
     const savedPortfolio = await page.evaluate(() => JSON.parse(localStorage.getItem('sightline.portfolio.v1')))
     assert.equal(savedPortfolio.source.label, 'IBKR Flex snapshot')
     const saved = await page.evaluate(() => JSON.stringify(localStorage))
@@ -86,7 +87,7 @@ async function test() {
     await page.click('#clearStatement')
     await page.click('#clearStatement')
     await page.setInputFiles('#statement', { name: 'report.xml', mimeType: 'application/xml', buffer: Buffer.from(report) })
-    await page.waitForSelector('#positions .position')
+    await page.waitForFunction(() => document.querySelector('#portfolioNote').textContent.includes('IBKR Flex snapshot'))
     assert.match(await page.textContent('#portfolioNote'), /IBKR Flex snapshot/)
 
     // The outer sync deadline is the configured 90 seconds, not the old 45 second cutoff.
@@ -102,6 +103,7 @@ async function test() {
     })
     await timed.route(/^https:/, () => new Promise(() => {}))
     await timed.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await timed.waitForSelector('main:not([inert])')
     await timed.click('#flex summary')
     await timed.fill('#flexQuery', '12345')
     await timed.fill('#flexToken', token)

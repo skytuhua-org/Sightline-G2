@@ -78,3 +78,8 @@ test('overview pause is non-destructive and restart can reuse valid cached rows'
   assert.equal(shownRows.length >= 1, true)
   view.stop()
 })
+
+test('a move that rounds to zero has no sign', () => {
+  assert.equal(dailyQuote([{ close: 740.08 }, { close: 740.05 }]).change, '0.00%')
+  assert.equal(dailyQuote([{ close: 740.05 }, { close: 740.08 }]).change, '0.00%')
+})

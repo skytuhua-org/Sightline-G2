@@ -163,3 +163,46 @@ test('portfolio totals move only by what an added or removed position is known t
   assert.equal(added.net, 20100)
   assert.equal(removeHolding(added, 'AAPL').net, 20000)
 })
+
+const position = (symbol, currency, quantity, price, average) => ({ symbol, name: symbol, currency, assetClass: 'STK',
+  quantity, price, value: quantity * price, average, unrealized: quantity * (price - average), realized: null })
+const account = (holdings, over) => ({ source: { broker: 'ibkr', label: 'IBKR Activity Statement', kind: 'positions' },
+  currency: 'USD', period: '2026-12-11', holdings, net: null, daily: null, unrealized: null, realized: null, cash: null,
+  buyingPower: null, available: null, excess: null, margin: null, ...over })
+
+test('totals never add different currencies together', () => {
+  const mixed = account([position('AAPL', 'USD', 10, 200, 150), position('RY', 'CAD', 100, 140, 100)], { net: 12320, unrealized: 3420 })
+  const added = upsertHolding(mixed, { symbol: 'NVDA', quantity: 1, price: 100 })
+  assert.equal(added.unrealized, 3420, 'the broker total stays when rows cannot be added up')
+  assert.equal(added.net, 12420)
+  const removed = removeHolding(mixed, 'RY')
+  assert.equal(removed.net, null, 'no exchange rate, so the total is unknown')
+  assert.equal(removed.unrealized, null)
+
+  const euro = account([position('SAP', 'EUR', 10, 200, 150)], { currency: 'EUR', source: { broker: 'manual', label: 'Manually mapped positions', kind: 'positions' } })
+  assert.equal(upsertHolding(euro, { symbol: 'AAPL', quantity: 1, price: 200 }).net, null)
+})
+
+test('adding and removing a US stock leaves a foreign account total alone', () => {
+  const euro = account([position('SAP', 'EUR', 10, 200, 150)], { currency: 'EUR', net: 10000, unrealized: 500 })
+  const back = removeHolding(upsertHolding(euro, { symbol: 'AAPL', quantity: 1, price: 200 }), 'AAPL')
+  assert.equal(back.net, 10000)
+  assert.equal(back.unrealized, 500)
+})
+
+test('removing a position removes only that row', () => {
+  const dual = account([position('SHOP', 'CAD', 10, 150, 100), position('SHOP', 'USD', 20, 110, 100)])
+  assert.deepEqual(removeHolding(dual, 'SHOP', 1).holdings.map(row => row.currency), ['CAD'])
+  assert.deepEqual(removeHolding(dual, 'SHOP', 0).holdings.map(row => row.currency), ['USD'])
+  for (const symbol of ['AAPL 21JAN28 150 C', '7203', 'BTC']) {
+    const rows = account([position(symbol, 'USD', 1, 1, 1), position('AAPL', 'USD', 1, 1, 1)])
+    assert.deepEqual(removeHolding(rows, symbol, 0).holdings.map(row => row.symbol), ['AAPL'])
+  }
+})
+
+test('adding to a row with no currency joins that row', () => {
+  const next = upsertHolding(account([position('AAPL', '', 10, 200, 200)], { currency: '' }), { symbol: 'AAPL', quantity: 5, price: 200 })
+  assert.equal(next.holdings.length, 1)
+  assert.equal(next.holdings[0].quantity, 15)
+  assert.equal(next.holdings[0].currency, 'USD')
+})

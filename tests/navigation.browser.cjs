@@ -87,8 +87,9 @@ async function check() {
       assert.deepEqual(await items(), before)
     }
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.items?.length)
-    assert.deepEqual(await items(), ['Overview', 'Exit…'])
+    assert.deepEqual(await items(), ['Holdings', 'Overview', 'Exit…'])
     await declineExit(back, 1)
     await declineExit(back, 2)
     await declineExit(() => choose('Exit'), 3)
@@ -103,7 +104,7 @@ async function check() {
     await back()
     await page.waitForFunction(() => window.items[0]?.startsWith('SPY'))
     await back()
-    assert.deepEqual(await items(), ['Favorites', 'Overview', 'Exit…'])
+    assert.deepEqual(await items(), ['Holdings', 'Favorites', 'Overview', 'Exit…'])
     await choose('Favorites')
     await choose('SPY')
     await page.waitForFunction(() => window.title.includes('SPY'))
@@ -157,7 +158,7 @@ async function check() {
     await back()
     await choose('Favorites')
     await send('listEvent', 9)
-    assert.deepEqual(await items(), ['Favorites', 'Overview', 'Exit…'])
+    assert.deepEqual(await items(), ['Holdings', 'Favorites', 'Overview', 'Exit…'])
     await declineExit(() => choose('Exit'), 5)
     await declineExit(back, 6)
 
@@ -173,12 +174,13 @@ async function check() {
       localStorage.setItem('lastChart', JSON.stringify({ provider: 'stock', market: 'NVDA', interval: 5 }))
     })
     await page.reload()
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.items?.length)
     const home = ['Holdings', 'Movers', 'Favorites', 'Overview', 'Exit…']
     assert.deepEqual(await items(), home)
 
-    // A quote-driven portfolio update refreshes an open Holdings menu in place.
-    // Identical visible content causes no rebuild; changed content does not add a Back step.
+    // A live price never redraws an open Holdings list, which would move the highlight.
+    // The new value is there when the list is opened again.
     await page.click('#prices summary')
     const pricesCopy = (await page.locator('#prices').innerText()).replace(/\s+/g, ' ')
     assert.match(pricesCopy, /stays in memory only/i)
@@ -198,11 +200,15 @@ async function check() {
     await page.waitForTimeout(2500)
     assert.equal(await page.evaluate(() => window.rebuilds), rebuildsBefore)
     stream.send(JSON.stringify({ type: 'trade', data: [{ s: 'MSFT', p: 150, t: Date.now() }] }))
-    await page.waitForFunction(count => window.rebuilds > count && window.items?.[0]?.includes('$750'), rebuildsBefore)
+    await page.waitForFunction(() => document.querySelector('#positions').textContent.includes('750.00'))
+    assert.equal(await page.evaluate(() => window.rebuilds), rebuildsBefore)
+    await back()
+    await choose('Holdings')
     assert.match((await items())[0], /^MSFT\s+Est\. \$750/)
     await back()
     assert.deepEqual(await items(), home)
     await page.reload()
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.items?.length)
     assert.deepEqual(await items(), home)
 

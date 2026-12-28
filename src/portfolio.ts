@@ -1,19 +1,21 @@
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import type { MenuPage } from './menu.ts'
 import { parseFlex, syncFlex } from './flex.ts'
-import { canvas, message } from './display.ts'
+import { canvas } from './display.ts'
+import { defaultPortfolio } from './defaultPortfolio.ts'
 import { enabled, estimate, setKey, stopQuotes, watch } from './live.ts'
 import { chartSymbol, hasUSChart, type Amount, type Holding, type Portfolio } from './statement.ts'
 import { parseMappedPositionsCsv, UnknownBrokerCsvError, type ColumnMapping } from './brokers.ts'
 import { removeHolding, upsertHolding, type HoldingInput } from './holdingEntry.ts'
 import { mountPortfolioAdd } from './portfolioAdd.ts'
+import { load, portfolioKey, rememberKey, save, unread } from './storage.ts'
 import {
   hasOle2CompoundFileSignature, hasZipArchiveSignature, labelFlexPortfolio, parseCsvImport, portfolioContext,
   portfolioForStorage, suggestedMapping, validateStoredPortfolioDetailed
 } from './portfolioImport.ts'
 
 type Metric = [string, Amount, boolean?]
-type Render = (frame: HTMLCanvasElement, status: string, stats?: MenuPage) => void
+type Render = (frame: () => HTMLCanvasElement, status: string, stats?: MenuPage) => void
 export type Selection = { holding: Holding, fromMovers?: boolean }
 export const flexSyncDeadlineMs = 90_000
 const el = (id: string) => document.getElementById(id)!
@@ -29,13 +31,13 @@ function format([label, value, signed]: Metric) {
 
 function metrics(data: Portfolio): Metric[] {
   const items: Metric[] = [
-    ['Net liquidation', data.net], ['Daily P&L', data.daily, true],
+    [data.source?.broker === 'default' ? 'Total value' : 'Net liquidation', data.net], ['Daily P&L', data.daily, true],
     ['Unrealized P&L', data.unrealized, true], ['Realized P&L', data.realized, true],
     ['Cash', data.cash], ['Buying power', data.buyingPower], ['Available', data.available],
     ['Excess liquidity', data.excess], ['Maint. margin', data.margin]
   ]
   if (data.coverage) {
-    for (const item of items) item[0] = (['Net liquidation', 'Daily P&L', 'Unrealized P&L'].includes(item[0]) ? 'Est. ' : 'Report ') + item[0]
+    for (const item of items) item[0] = (['Net liquidation', 'Total value', 'Daily P&L', 'Unrealized P&L'].includes(item[0]) ? 'Est. ' : 'Report ') + item[0]
   }
   return items.filter(item => item[1] !== null)
 }
@@ -51,7 +53,7 @@ function position(row: Holding): Metric[] {
 
 function cell(metric: Metric) {
   const box = document.createElement('div')
-  if (metric[0] === 'Net liquidation') box.className = 'net'
+  if (/^(Net liquidation|Total value)$/.test(metric[0])) box.className = 'net'
   const label = document.createElement('span')
   label.textContent = metric[0]
   const value = document.createElement('strong')
@@ -115,48 +117,56 @@ export function portfolio(
   const filter = el('filter') as HTMLInputElement
   const filterLabel = el('filterLabel')
   const positions = el('positions')
-  const storageKey = 'sightline.portfolio.v1'
   const remember = el('rememberPortfolio') as HTMLInputElement
   let current: Portfolio | undefined
   let statement: Portfolio | undefined
   let renderedBalancesKey: string | undefined
-  let renderedPositionsKey: string | undefined
+  let rowKeys: string[] = []
   let storageNotice = ''
-  let storedText: string | null | undefined
+  let importError = ''
+  const defaults = defaultPortfolio(() => refresh())
   try {
-    storedText = localStorage.getItem(storageKey)
-    remember.checked = storedText !== null
+    const storedText = load(portfolioKey)
+    remember.checked = load(rememberKey) !== 'off'
     const stored = validateStoredPortfolioDetailed(JSON.parse(storedText || 'null'))
     statement = stored.portfolio
-    if (storedText !== null && !statement) localStorage.removeItem(storageKey)
+    if (storedText !== null && !statement && !unread()) save(portfolioKey, null)
     if (stored.droppedHoldings) storageNotice = 'Some saved positions could not be restored.'
   } catch {
-    if (storedText != null) {
-      try { localStorage.removeItem(storageKey) } catch {}
-    }
+    if (!unread()) save(portfolioKey, null)
   }
-  function persist(data: Portfolio | undefined) {
-    try {
-      if (!remember.checked) localStorage.removeItem(storageKey)
-      else if (data) localStorage.setItem(storageKey, JSON.stringify(portfolioForStorage(data)))
-      else localStorage.removeItem(storageKey)
-      storageNotice = ''
-      return true
-    } catch {
-      // A failed setItem leaves any previous value intact. Remove it best-effort
-      // so an older portfolio cannot silently reappear on the next launch.
-      try { localStorage.removeItem(storageKey) } catch {}
-      storageNotice = remember.checked && data
+  if (unread() && !statement) storageNotice = 'Your saved portfolio could not be read. Close and reopen Sightline.'
+  function persist() {
+    storageNotice = 'Saving…'
+    let dropped = ''
+    const done = (ok: boolean) => {
+      storageNotice = ok ? dropped : remember.checked && statement
         ? 'Open in memory, but not saved on this device.'
         : 'Portfolio storage could not be updated on this device.'
-      return false
+      if (current) note.textContent = noteFor(current)
     }
+    let text: string | null = null
+    try {
+      if (remember.checked && statement) {
+        const clean = portfolioForStorage(statement)
+        if (clean.holdings.length < statement.holdings.length) dropped = 'Some positions could not be saved.'
+        text = JSON.stringify(clean)
+      }
+    } catch {
+      save(portfolioKey, null)
+      return done(false)
+    }
+    save(portfolioKey, text, done)
   }
   function noteFor(data: Portfolio) {
-    return portfolioContext(data) + (storageNotice ? ' · ' + storageNotice : '')
+    if (importError) return importError
+    const hint = statement ? '' : ' · One share of each' + (defaults.day ? ', prices from ' + defaults.day : '') +
+      ' · Import your own to replace it'
+    return portfolioContext(data) + hint + (storageNotice ? ' · ' + storageNotice : '')
   }
   remember.addEventListener('change', () => {
-    persist(statement ?? current)
+    save(rememberKey, remember.checked ? 'on' : 'off')
+    persist()
     if (current) note.textContent = noteFor(current)
   })
   let page = 0
@@ -209,11 +219,11 @@ export function portfolio(
       return priceKey.focus()
     }
     configure(key)
-    if (statement) track(statement)
+    refresh()
   }
   el('stopPrices').onclick = () => {
     configure('')
-    if (statement) show(statement)
+    refresh()
     onReplace()
   }
   window.addEventListener('pagehide', () => configure(''))
@@ -288,14 +298,80 @@ export function portfolio(
         footer: [current.period, current.holdings.length || pages > 1 ? 'Swipe to browse' : 'Tap for Home'].filter(Boolean).join('   ·   ')
       }
     }
-    render(frame(current, page), status, stats)
+    const data = current
+    render(() => frame(data, page), status, stats)
+  }
+
+  function positionRow(data: Portfolio, row: Holding, index: number) {
+    const section = document.createElement('div')
+    section.className = 'position'
+    const details = document.createElement('details')
+    details.id = 'position-' + index
+    const summary = document.createElement('summary')
+    const title = document.createElement('strong')
+    title.textContent = row.symbol
+    const subtitle = document.createElement('span')
+    subtitle.textContent = format(['Quantity', row.quantity]) + ' × ' + format(['Price', row.price]) + ' ' + row.currency
+    const name = document.createElement('div')
+    name.append(title, subtitle)
+    const value = document.createElement('div')
+    const total = document.createElement('strong')
+    total.textContent = format(['Value', row.value])
+    const change = document.createElement('span')
+    const moved = statement ? row.unrealized : row.daily ?? null
+    change.textContent = format(['Unrealized', moved, true])
+    change.setAttribute('aria-label', (statement ? 'Unrealized P&L ' : 'Day change ') + change.textContent)
+    if (moved) change.className = moved > 0 ? 'gain' : 'loss'
+    value.append(total, change)
+    summary.append(name, value)
+    const info = document.createElement('p')
+    if (data.coverage) subtitle.textContent += row.quoteTime ? ' · ' + new Date(row.quoteTime).toLocaleTimeString() : ' · Report'
+    info.textContent = [row.name, row.exchange, row.currency].filter(Boolean).join(' · ')
+    const stats = document.createElement('div')
+    stats.className = 'stats'
+    stats.append(...position(row).filter(item => item[1] !== null).map(cell))
+    details.append(summary, info, stats)
+    if (data.source?.broker === 'manual' || /\+ manual$/.test(data.source?.label ?? '')) {
+      const removeBtn = document.createElement('button')
+      removeBtn.type = 'button'
+      removeBtn.className = 'remove-holding'
+      removeBtn.textContent = 'Remove position'
+      removeBtn.setAttribute('aria-label', 'Remove ' + row.symbol + ' from holdings')
+      removeBtn.onclick = () => {
+        if (!statement) return
+        const next = removeHolding(statement, row.symbol, index)
+        if (next) replaceStatement(next)
+        else clearPortfolioState()
+      }
+      details.append(removeBtn)
+    }
+    const action = document.createElement('button')
+    action.textContent = hasUSChart(row) ? 'Chart' : 'No chart'
+    action.setAttribute('aria-label', action.textContent + ' for ' + row.symbol)
+    action.disabled = !hasUSChart(row)
+    action.onclick = () => {
+      open({ holding: row })
+    }
+    section.append(details, action)
+    return section
+  }
+
+  function replaceRow(data: Portfolio, index: number) {
+    const old = positions.children[index] as HTMLElement
+    const next = positionRow(data, data.holdings[index], index)
+    const controls = (row: HTMLElement) => Array.from(row.querySelectorAll<HTMLElement>('summary, button'))
+    const focused = controls(old).indexOf(document.activeElement as HTMLElement)
+    next.querySelector('details')!.open = old.querySelector('details')!.open
+    next.hidden = old.hidden
+    old.replaceWith(next)
+    controls(next)[focused]?.focus()
   }
 
   function show(data: Portfolio) {
     current = data
     page = Math.min(page, statsPageCount(data) - 1)
     note.textContent = noteFor(data)
-    el('importHelp').hidden = true
+    el('importHelp').hidden = !!statement
     const balanceMetrics = metrics(data)
     const balancesKey = JSON.stringify(balanceMetrics)
     if (balancesKey !== renderedBalancesKey) {
@@ -305,76 +381,14 @@ export function portfolio(
     el('positionsTitle').hidden = false
     filterLabel.hidden = data.holdings.length < 5
     if (filterLabel.hidden) filter.value = ''
-    const positionsKey = JSON.stringify([data.coverage, data.holdings])
-    const activeElement = document.activeElement as HTMLElement | null
-    const focusedPosition = positionsKey !== renderedPositionsKey && activeElement && positions.contains(activeElement)
-      ? {
-          symbol: activeElement.closest('.position')?.querySelector('summary strong')?.textContent,
-          control: activeElement.tagName === 'BUTTON' ? 'button' : 'summary'
-        }
-      : undefined
-    const expanded = positionsKey === renderedPositionsKey ? new Set<string>() :
-      new Set(Array.from(positions.querySelectorAll('details[open]'), item => item.id))
-    if (positionsKey !== renderedPositionsKey) positions.replaceChildren(...data.holdings.map((row, index) => {
-      const section = document.createElement('div')
-      section.className = 'position'
-      const details = document.createElement('details')
-      details.id = 'position-' + index
-      details.open = expanded.has(details.id)
-      const summary = document.createElement('summary')
-      const title = document.createElement('strong')
-      title.textContent = row.symbol
-      const subtitle = document.createElement('span')
-      subtitle.textContent = format(['Quantity', row.quantity]) + ' × ' + format(['Price', row.price]) + ' ' + row.currency
-      const name = document.createElement('div')
-      name.append(title, subtitle)
-      const value = document.createElement('div')
-      const total = document.createElement('strong')
-      total.textContent = format(['Value', row.value])
-      const change = document.createElement('span')
-      change.textContent = format(['Unrealized', row.unrealized, true])
-      change.setAttribute('aria-label', 'Unrealized P&L ' + change.textContent)
-      if (row.unrealized) change.className = row.unrealized > 0 ? 'gain' : 'loss'
-      value.append(total, change)
-      summary.append(name, value)
-      const info = document.createElement('p')
-      if (data.coverage) subtitle.textContent += row.quoteTime ? ' · ' + new Date(row.quoteTime).toLocaleTimeString() : ' · Report'
-      info.textContent = [row.name, row.exchange, row.currency].filter(Boolean).join(' · ')
-      const stats = document.createElement('div')
-      stats.className = 'stats'
-      stats.append(...position(row).filter(item => item[1] !== null).map(cell))
-      details.append(summary, info, stats)
-      if (data.source?.broker === 'manual' || /\+ manual$/.test(data.source?.label ?? '')) {
-        const removeBtn = document.createElement('button')
-        removeBtn.type = 'button'
-        removeBtn.className = 'remove-holding'
-        removeBtn.textContent = 'Remove position'
-        removeBtn.setAttribute('aria-label', 'Remove ' + row.symbol + ' from holdings')
-        removeBtn.onclick = () => {
-          if (!statement) return
-          const next = removeHolding(statement, row.symbol)
-          if (next) replaceStatement(next)
-          else clearPortfolioState()
-        }
-        details.append(removeBtn)
-      }
-      const action = document.createElement('button')
-      action.textContent = hasUSChart(row) ? 'Chart' : 'No chart'
-      action.setAttribute('aria-label', action.textContent + ' for ' + row.symbol)
-      action.disabled = !hasUSChart(row)
-      action.onclick = () => {
-        open({ holding: row })
-      }
-      section.append(details, action)
-      return section
-    }))
-    if (positionsKey !== renderedPositionsKey && focusedPosition?.symbol) {
-      const row = Array.from(positions.querySelectorAll('.position')).find(candidate =>
-        candidate.querySelector('summary strong')?.textContent === focusedPosition.symbol)
-      const target = row?.querySelector(focusedPosition.control === 'button' ? 'button' : 'summary')
-      if (target instanceof HTMLElement) target.focus()
+    // Live prices land here every two seconds, so only the rows that changed are replaced.
+    const keys = data.holdings.map(row => JSON.stringify([row, !!data.coverage]))
+    if (positions.children.length !== keys.length) {
+      positions.replaceChildren(...data.holdings.map((row, index) => positionRow(data, row, index)))
+    } else {
+      keys.forEach((key, index) => { if (key !== rowKeys[index]) replaceRow(data, index) })
     }
-    if (positionsKey !== renderedPositionsKey) renderedPositionsKey = positionsKey
+    rowKeys = keys
     filterPositions()
     draw()
   }
@@ -382,7 +396,7 @@ export function portfolio(
   function clear() {
     current = undefined
     renderedBalancesKey = undefined
-    renderedPositionsKey = undefined
+    rowKeys = []
     el('positions').replaceChildren()
     el('balances').replaceChildren()
     el('positionsTitle').hidden = true
@@ -392,10 +406,12 @@ export function portfolio(
   }
 
   function stop() {
+    importError = ''
     resetClearConfirmation()
     addController.cancelActiveVoice()
     priceKey.value = ''
     stopQuotes()
+    defaults.stop()
     active = false
     cancelSync()
     hideMapping()
@@ -406,9 +422,11 @@ export function portfolio(
     if (!active) return
     el('clearStatement').hidden = !statement
     el('showMovers').hidden = !statement?.period || !statement.holdings.some(hasUSChart)
-    if (statement) return track(statement)
-    note.textContent = 'No portfolio imported.'
-    render(message('No portfolio yet', 'Sync or import on your phone · Tap for menu'), 'Waiting for portfolio')
+    const data = statement ?? defaults.data
+    defaults.stop()
+    // Live quotes only need the default prices once, as a base.
+    if (!statement && !(enabled() && data.net !== null)) void defaults.start()
+    track(data)
   }
 
   let unmappedCsv = ''
@@ -493,8 +511,9 @@ export function portfolio(
     cancelSync()
     flex.open = false
     hideMapping()
+    importError = ''
     statement = data
-    persist(statement)
+    persist()
     csv.value = ''
     paste.open = false
     filter.value = ''
@@ -514,6 +533,7 @@ export function portfolio(
   async function importStatement(input: Blob) {
     cancelSync()
     hideMapping()
+    importError = ''
     let text = ''
     let mappingShown = false
     try {
@@ -534,11 +554,12 @@ export function portfolio(
       if (error instanceof UnknownBrokerCsvError && error.headers.length) {
         unmappedCsv = text
         showMapping(error.headers)
-        note.textContent = error.message + ' Choose the position columns below.'
+        importError = error.message + ' Choose the position columns below.'
         mappingShown = true
       } else {
-        note.textContent = error instanceof Error ? error.message : 'Unable to import portfolio file.'
+        importError = error instanceof Error ? error.message : 'Unable to import portfolio file.'
       }
+      note.textContent = importError
     }
     if (!mappingShown) window.scrollTo(0, 0)
   }
@@ -565,8 +586,9 @@ export function portfolio(
     resetClearConfirmation()
     cancelSync()
     configure('')
+    importError = ''
     statement = undefined
-    persist(undefined)
+    persist()
     hideMapping()
     csv.value = ''
     filter.value = ''
@@ -582,11 +604,11 @@ export function portfolio(
   }
   return {
     stop,
-    pause() { cancelSync(); addController.cancelActiveVoice() },
+    pause() { cancelSync(); defaults.stop(); addController.cancelActiveVoice() },
     addHolding,
     promptForVoiceKey: () => addController.promptForVoiceKey(),
     prefillHolding: (symbol: string, latestPrice?: number) => addController.prefill(symbol, latestPrice),
-    get current() { return current ?? statement },
+    get current() { return current ?? statement ?? defaults.data },
     get statement() { return statement },
     start() { active = true; refresh() }
   }

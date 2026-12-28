@@ -17,14 +17,14 @@ function round6(value: number) {
   return Math.round(value * 1_000_000) / 1_000_000
 }
 
-// Undefined when a value is unknown, so the caller adjusts the reported total instead.
+// Undefined when a value is unknown or currencies differ, so the caller adjusts the reported total instead.
 function totalValue(holdings: Holding[], cash: number | null) {
-  if (holdings.some(row => row.value === null)) return undefined
+  if (holdings.some(row => row.value === null || row.currency !== holdings[0].currency)) return undefined
   return round6(holdings.reduce((sum, row) => sum + row.value!, cash ?? 0))
 }
 
 function totalUnrealized(holdings: Holding[]) {
-  if (holdings.some(row => row.unrealized === null)) return null
+  if (holdings.some(row => row.unrealized === null || row.currency !== holdings[0].currency)) return null
   return round6(holdings.reduce((sum, row) => sum + row.unrealized!, 0))
 }
 
@@ -81,7 +81,7 @@ export function upsertHolding(
   const normalizedKey = chartSymbol(symbol)
   const existingIndex = current.holdings.findIndex(row =>
     chartSymbol(row.symbol) === normalizedKey &&
-    row.currency === 'USD' &&
+    (row.currency === 'USD' || !row.currency) &&
     (row.assetClass === undefined || row.assetClass === 'STK') &&
     row.quantity > 0
   )
@@ -108,6 +108,7 @@ export function upsertHolding(
     const merged: Holding = {
       ...prior,
       name: prior.name && prior.name !== prior.symbol ? prior.name : entryName,
+      currency: 'USD',
       price: mark,
       quantity: mergedQuantity,
       average: mergedAverage,
@@ -172,22 +173,28 @@ export function upsertHolding(
   return next
 }
 
-export function removeHolding(current: Portfolio, rawSymbol: string): Portfolio | undefined {
-  const symbol = normalizeTicker(chartSymbol(rawSymbol.trim().toUpperCase()))
-  if (!symbol) return current
-  const normalizedKey = chartSymbol(symbol)
-  const removed = current.holdings.find(row => chartSymbol(row.symbol) === normalizedKey)
-  const remaining = current.holdings.filter(row => chartSymbol(row.symbol) !== normalizedKey).map(row => ({ ...row }))
-  if (remaining.length === current.holdings.length) return current
+// Pass the index when one symbol may be held in two currencies.
+export function removeHolding(current: Portfolio, symbol: string, index?: number): Portfolio | undefined {
+  const wanted = chartSymbol(symbol.trim().toUpperCase())
+  const at = index ?? current.holdings.findIndex(row => chartSymbol(row.symbol) === (normalizeTicker(wanted) ?? wanted))
+  const removed = current.holdings[at]
+  if (!removed) return current
+  const remaining = current.holdings.filter((_, i) => i !== at).map(row => ({ ...row }))
   if (!remaining.length && current.source?.broker === 'manual' && !current.cash) return undefined
 
+  // There is no exchange rate here, so a total that included another currency becomes unknown.
+  // A row typed in by hand never changed the totals of such an account, so they still hold.
+  if (removed.currency !== current.currency) {
+    const typed = removed.average === removed.price && removed.unrealized === 0
+    return { ...current, holdings: remaining, ...(typed ? {} : { net: null, unrealized: null }) }
+  }
   const isManual = current.source?.broker === 'manual'
-  const removedValue = removed?.value ?? 0
+  const removedValue = removed.value ?? 0
   const net = (isManual ? totalValue(remaining, current.cash) : undefined)
     ?? (current.currency === 'USD' && current.net !== null ? round6(current.net - removedValue) : current.net)
   const unrealized = isManual
     ? totalUnrealized(remaining)
-    : (current.currency === 'USD' && current.unrealized !== null && removed && removed.unrealized !== null
+    : (current.currency === 'USD' && current.unrealized !== null && removed.unrealized !== null
         ? round6(current.unrealized - removed.unrealized)
         : totalUnrealized(remaining))
 

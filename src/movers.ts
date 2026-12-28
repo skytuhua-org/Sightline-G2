@@ -20,6 +20,7 @@ export interface Movers {
   rows: Mover[]
   note: string
   checked?: number
+  failed?: string[]
   more?: boolean
 }
 
@@ -60,9 +61,11 @@ export async function loadMovers(portfolio: Portfolio, signal: AbortSignal, prev
   if (!eligible.size) return { since, rows, note: 'No US stocks with a statement price.' }
 
   const offset = previous?.checked ?? 0
-  const queue = [...eligible].slice(offset, offset + limit)
+  const again = previous?.failed ?? []
+  const checked = Math.min(eligible.size, offset + limit - again.length)
+  const queue = [...again.map(symbol => [symbol, eligible.get(symbol)!] as const), ...[...eligible].slice(offset, checked)]
   const batch = queue.length
-  let failed = 0
+  const failed: string[] = []
   async function worker() {
     while (queue.length) {
       signal.throwIfAborted()
@@ -70,28 +73,35 @@ export async function loadMovers(portfolio: Portfolio, signal: AbortSignal, prev
       try {
         const { bars } = await stockHistory(symbol, 1440, signal)
         const { close, time } = bars.at(-1)!
-        const date = new Date(time * 1000).toISOString().slice(0, 10)
+        const day = (bar: { time: number }) => new Date(bar.time * 1000).toISOString().slice(0, 10)
+        const date = day({ time })
         if (date <= since || time * 1000 > Date.now()) continue
-        const percent = (close - price) / price * 100
-        if (Number.isFinite(percent)) rows.push({ holding, price, close, date, percent })
+        // A typed-in position holds what the user paid, not a market price, so start from that day's close.
+        const typed = portfolio.source?.broker === 'manual' || (holding.average === price && holding.unrealized === 0)
+        const base = typed ? bars.filter(bar => day(bar) <= since).at(-1)?.close : price
+        if (!base) continue
+        const percent = (close - base) / base * 100
+        if (Number.isFinite(percent)) rows.push({ holding, price: base, close, date, percent })
       } catch {
         // Keep other symbols when the feed lacks history for a listing.
         signal.throwIfAborted()
-        failed++
+        failed.push(symbol)
       }
     }
   }
   await Promise.all([worker(), worker()])
   signal.throwIfAborted()
-  if (batch && failed === batch) throw Error('Could not reach daily prices. Check your connection and retry.')
+  // A second failure of the same stock means the feed lacks it, not that the network is down.
+  if (batch > again.length && failed.length === batch) throw Error('Could not reach daily prices. Check your connection and retry.')
   rows.sort((a, b) => Math.abs(b.percent) - Math.abs(a.percent) || a.holding.symbol.localeCompare(b.holding.symbol))
-  const checked = Math.min(eligible.size, offset + limit)
-  const more = checked < eligible.size
+  // Try each failure once more, so a rate limit does not drop a stock for good.
+  const retry = failed.filter(symbol => !again.includes(symbol))
+  const more = checked < eligible.size || !!retry.length
   const notes = []
-  if (!rows.length) notes.push(failed ? 'Some prices failed to load and none had a newer close.' : 'No newer closes available. Try again later.')
+  if (!rows.length) notes.push(failed.length ? 'Some prices failed to load and none had a newer close.' : 'No newer closes available. Try again later.')
   else if (rows.length < checked) notes.push(`${checked - rows.length} unavailable or unchanged since statement.`)
   if (more) notes.push(`Checked ${checked} of ${eligible.size} eligible stocks.`)
-  return { since, rows, note: notes.join(' '), checked, more }
+  return { since, rows, note: notes.join(' '), checked, failed: retry, more }
 }
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 5 })
@@ -133,6 +143,7 @@ export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) =
   let request: AbortController | undefined
   let failedBatch = false
   let rendered = false
+  let loadedAt = 0
 
   function select(i: number) {
     if (!data) return
@@ -180,6 +191,7 @@ export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) =
       const result = await loadMovers(portfolio, controller.signal, data)
       if (request !== controller) return
       data = result
+      loadedAt = Date.now()
       failedBatch = false
       index = 0
       draw()
@@ -212,11 +224,14 @@ export function moversView(list: HTMLElement, show: (frame: HTMLCanvasElement) =
         failedBatch = false
         rendered = false
       }
+      if (data && Date.now() - loadedAt > 600_000) data = undefined
       if (data) {
         if (!rendered) draw()
       } else void load()
     },
     pause() {
+      // The interrupted "Checking…" text has to be replaced when the phone comes back.
+      if (request) rendered = false
       request?.abort()
       request = undefined
     },

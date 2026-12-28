@@ -1,11 +1,8 @@
-import './style.css'
 import { enabled, fresh, stopQuotes, watch, type Price } from './live.ts'
-import './favorites.css'
-import './alerts.css'
 import { mountAlerts, type PriceAlert } from './alerts.ts'
 import { createFavorites, type Favorite } from './favorites.ts'
 import { indicatorData, indicators, type Indicator } from './indicators.ts'
-import { intervals, stockHistory, type Candle } from './market.ts'
+import { intervals, recentHistory, type Candle } from './market.ts'
 import {
   barSizes, chartPeriods, findBarSizeSpec, findPeriodSpec, minZoomBars,
   resolveBarSizeChange, resolvePeriodChange, visibleBarCount, zoomInBars, zoomOutBars, type PeriodKey
@@ -21,6 +18,7 @@ import { moversView } from './movers.ts'
 import { navigation } from './navigation.ts'
 import { findMarket } from './search.ts'
 import { albumSnapshotDataUrl } from './snapshot.ts'
+import { chartKey, load, save } from './storage.ts'
 import { cachedChartFrame } from './chartCache.ts'
 import { bindStockAutocomplete } from './autocomplete.ts'
 import { createG2VoiceFlows } from './g2Voice.ts'
@@ -51,6 +49,8 @@ const latestBar = element('bar')
 const screen = element<HTMLCanvasElement>('glass')
 const previewToggle = element('previewToggle')
 let phoneChart: ReturnType<typeof plot> | undefined
+let phoneChartKey = ''
+let portfolioFrame: (() => HTMLCanvasElement) | undefined
 const expand = element('expand')
 function expandChart(expanded: boolean) {
   document.body.classList.toggle('expanded', expanded)
@@ -67,6 +67,7 @@ document.addEventListener('keydown', event => {
 previewToggle.onclick = () => {
   const panel = element('display')
   panel.hidden = !panel.hidden
+  if (!panel.hidden && portfolioFrame) preview(screen, portfolioFrame())
   previewToggle.setAttribute('aria-expanded', String(!panel.hidden))
   previewToggle.textContent = panel.hidden ? 'G2 preview' : 'Hide preview'
 }
@@ -85,6 +86,8 @@ let savedSnapshot: HTMLCanvasElement | undefined
 let lastSymbol: string | undefined
 let lastClosePrice: number | undefined
 let redraw: (() => void) | undefined
+// The view built from downloaded bars, shown again when a live price goes stale.
+let history: GlassView | undefined
 type GlassView = HTMLCanvasElement | MenuPage
 let lastFrame: GlassView | undefined
 let glassesFrame: HTMLCanvasElement | undefined
@@ -239,6 +242,7 @@ const output = glasses((status, ready) => {
   if (action === 'back') {
     if (nav.screen === 'home') return confirmExit()
     if (menu.active) return menu.back()
+    g2Voice.stop() // The microphone may still be opening, with no menu up yet.
     return goBack()
   }
   if (menu.active) return menu.navigate(action)
@@ -255,7 +259,7 @@ const output = glasses((status, ready) => {
   if (nav.contains('overview')) return overview.nextQuote(action)
   if (selected?.fromMovers) return movers.nextQuote(action)
   if (selected) {
-    const holdings = dashboard.statement?.holdings.filter(hasUSChart) ?? []
+    const holdings = dashboard.current.holdings.filter(hasUSChart)
     if (holdings.length < 2) return
     const symbol = selected.holding.symbol
     const index = holdings.findIndex(row => row.symbol === symbol)
@@ -394,14 +398,17 @@ function redrawChart() {
   else selectMarket()
 }
 
+let savedChart = ''
 function saveChart() {
   if (!standalone()) return
-  try {
-    localStorage.setItem('lastChart', JSON.stringify({
-      provider: 'stock', market: symbol.value, range: currentPeriod, minutes: barMinutes,
-      style, zoomBars, indicator
-    }))
-  } catch {}
+  const chart = JSON.stringify({
+    provider: 'stock', market: symbol.value, range: currentPeriod, minutes: barMinutes,
+    style, zoomBars, indicator
+  })
+  // The minute refresh lands here too. Only a real change is worth a write.
+  if (chart === savedChart) return
+  savedChart = chart
+  save(chartKey, chart)
 }
 
 function goBack(): void {
@@ -451,11 +458,15 @@ const g2Voice = createG2VoiceFlows({
   }
 })
 
+let listedPrices = 0
+function pricedHoldings() { return dashboard.current.holdings.filter(holding => holding.value !== null).length }
 function openHoldings(offset = 0) {
   const data = dashboard.current
-  if (!data?.holdings.length) return goBack()
+  if (!data.holdings.length) return goBack()
+  listedPrices = pricedHoldings()
+  const measure = dashboard.statement ? 'Unrealized P&L' : 'Day change'
   const options: Choice[] = data.holdings.map(holding => {
-    const pnl = holding.unrealized?.toLocaleString('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 2 }) ?? '—'
+    const pnl = (dashboard.statement ? holding.unrealized : holding.daily)?.toLocaleString('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 2 }) ?? '—'
     const value = holding.value?.toLocaleString('en-US', { maximumFractionDigits: 2 }) ?? '—'
     const tag = data.coverage ? (holding.quoteTime ? 'Est. ' : 'Rpt ') : ''
     const currency = holding.currency === 'USD' ? '$' : holding.currency + ' '
@@ -470,7 +481,7 @@ function openHoldings(offset = 0) {
     options.push(['Add holding (voice)', () => { nav.push('setting'); g2Voice.startVoiceHolding() }])
   }
   menu.open({
-    label: 'Holdings', title: data.coverage ? 'Est. value / Unrealized P&L' : 'Value / Unrealized P&L', rows: [], wide: true
+    label: 'Holdings', title: (data.coverage ? 'Est. value / ' : 'Value / ') + measure, rows: [], wide: true
   }, options, goBack, offset)
 }
 
@@ -498,10 +509,8 @@ function showHome() {
   if (mode !== 'portfolio') setMode('portfolio')
   const options: Choice[] = []
   const data = dashboard.current
-  if (data) {
-    if (data.holdings.length) options.push(['Holdings', () => { nav.push('holdings'); openHoldings() }])
-    if (data.period && data.holdings.some(hasUSChart)) options.push(['Movers', () => { nav.push('movers'); setMode('movers') }])
-  }
+  if (data.holdings.length) options.push(['Holdings', () => { nav.push('holdings'); openHoldings() }])
+  if (data.period && data.holdings.some(hasUSChart)) options.push(['Movers', () => { nav.push('movers'); setMode('movers') }])
   if (favorites.items.length || voiceEnabled()) {
     options.push(['Favorites', () => { nav.push('favorites'); openFavorites() }])
   }
@@ -602,7 +611,7 @@ voiceSearchBtn.onclick = async () => {
     searchStatus.textContent = 'Recognizing…'
     try {
       const transcript = await pending.finish()
-      search(transcript)
+      if (mode === 'market') search(transcript)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Check microphone access.'
       searchStatus.textContent = /cancelled/i.test(msg) ? '' : msg
@@ -618,17 +627,24 @@ voiceSearchBtn.onclick = async () => {
     return
   }
   try {
+    voiceSearchBtn.disabled = true
     voiceSearchBtn.setAttribute('data-recording', 'true')
     searchStatus.textContent = 'Listening… say a US stock or ETF, then tap the mic again.'
     activeChartVoice = await startVoiceCapture({
       bridge: output.bridge,
       source: 'auto',
       onInterim: text => { searchStatus.textContent = 'Hearing: “' + text + '”' },
+      onCancel: () => {
+        activeChartVoice = undefined
+        voiceSearchBtn.removeAttribute('data-recording')
+        searchStatus.textContent = ''
+      },
       onAutoFinish: async promise => {
         activeChartVoice = undefined
         voiceSearchBtn.removeAttribute('data-recording')
         try {
-          search(await promise)
+          const transcript = await promise
+          if (mode === 'market') search(transcript)
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Voice search failed.'
           if (!/cancelled/i.test(msg)) searchStatus.textContent = msg
@@ -638,7 +654,10 @@ voiceSearchBtn.onclick = async () => {
   } catch (err) {
     activeChartVoice = undefined
     voiceSearchBtn.removeAttribute('data-recording')
-    searchStatus.textContent = err instanceof Error ? err.message : 'Check microphone access.'
+    const msg = err instanceof Error ? err.message : 'Check microphone access.'
+    searchStatus.textContent = /cancelled/i.test(msg) ? '' : msg
+  } finally {
+    voiceSearchBtn.disabled = false
   }
 }
 
@@ -662,7 +681,8 @@ function openHolding(selection: Selection) {
 const dashboard = portfolio((frame, status, stats) => {
   // A late portfolio quote callback must never replace a quote or chart the user opened.
   if (mode === 'market' || nav.screen === 'quote' || nav.screen === 'chart') return
-  render(frame, status, false, stats)
+  portfolioFrame = frame
+  render(element('display').hidden ? undefined : frame(), status, false, stats)
 }, selection => {
   nav.reset('home', 'holdings', 'quote')
   openHolding(selection)
@@ -691,9 +711,11 @@ element('lookup').onsubmit = event => {
 }
 
 function render(frame: HTMLCanvasElement | undefined, status: string, marketChart = false, native?: MenuPage) {
-  if (!marketChart) expandChart(false)
-  phoneChart?.remove()
-  phoneChart = undefined
+  if (!marketChart) {
+    expandChart(false)
+    phoneChart?.remove()
+    phoneChart = undefined
+  }
   element('native').hidden = true
   screen.hidden = false
   latestBar.hidden = true
@@ -701,10 +723,11 @@ function render(frame: HTMLCanvasElement | undefined, status: string, marketChar
   if (element('status').textContent !== status) element('status').textContent = status
   lastFrame = native ?? frame
   if (mode === 'portfolio') {
-    // Refresh the open native list in place. Do not push navigation history or
-    // touch a quote/chart screen; glasses.ts patches unchanged geometry when possible.
-    if (nav.screen === 'home' && menu.active) showHome()
-    if (nav.screen === 'holdings' && menu.active) openHoldings(nav.offset)
+    // Home can be reached from the phone while a quote is still on the glasses, so always draw it.
+    if (nav.screen === 'home') showHome()
+    // A redrawn list puts the highlight back on its first row, and the next tap would open
+    // the wrong holding. Prices update when the list is reopened, except for rows that had none.
+    if (nav.screen === 'holdings' && menu.active && pricedHoldings() > listedPrices) openHoldings(nav.offset)
     return
   }
   if (lastFrame && !menu.active) showOnGlasses(lastFrame)
@@ -727,11 +750,7 @@ function showBar(bar: Candle) {
 }
 
 function cancelMarket() {
-  if (activeChartVoice) {
-    activeChartVoice.cancel()
-    activeChartVoice = undefined
-    voiceSearchBtn.removeAttribute('data-recording')
-  }
+  activeChartVoice?.cancel()
   stopQuotes()
   lastClosePrice = undefined
   element('liveQuote').hidden = true
@@ -745,7 +764,9 @@ function selectMarket(refreshOnly = false) {
     menu.close()
   }
   showAlerts(false)
-  redraw = undefined
+  // Coming back to the phone refreshes the bars behind the view that is already up.
+  const keep = refreshOnly && !!redraw
+  if (!keep) redraw = history = undefined
   cancelMarket()
   searchStatus.textContent = ''
   const holding = selected?.holding
@@ -764,7 +785,7 @@ function selectMarket(refreshOnly = false) {
   barSizeSelect.value = String(period)
   pressed('period', currentPeriod)
   pressed('style', style)
-  syncZoomControls(0)
+  if (!keep) syncZoomControls(0)
   const tradingViewExchange = holding?.exchange ? {
     NASDAQ: 'NASDAQ', 'NASDAQ.NMS': 'NASDAQ', NYSE: 'NYSE',
     ARCA: 'AMEX', NYSEARCA: 'AMEX', AMEX: 'AMEX', BATS: 'BATS'
@@ -774,13 +795,12 @@ function selectMarket(refreshOnly = false) {
   error.textContent = ''
   // Fast responses can go straight to the quote without a loading-page rebuild.
   const loading = message(title, graphical() ? 'Loading chart…' : 'Loading quote…')
-  lastFrame = loading
+  if (!keep) lastFrame = loading
   const loadingTimer = window.setTimeout(() => {
     if (!controller.signal.aborted && lastFrame === loading) render(loading, '')
   }, 120)
   const controller = new AbortController()
   request = controller
-  let history: GlassView | undefined
   let latest: Price | undefined
   const banner = element('liveQuote')
   function displayQuote() {
@@ -820,7 +840,7 @@ function selectMarket(refreshOnly = false) {
   async function load() {
     const timeout = window.setTimeout(() => controller.abort('timeout'), 15000)
     try {
-      const result = await stockHistory(market, period, controller.signal)
+      const result = await recentHistory(market, period, controller.signal)
       if (controller.signal.aborted) return
       const { bars } = result
       loadedHistoryCount = bars.length
@@ -829,6 +849,7 @@ function selectMarket(refreshOnly = false) {
       const last = bars[bars.length - 1]
       lastClosePrice = last.close
       const status = 'Fintable · Historical bars · May be delayed'
+      const waiting = !redraw
       redraw = () => {
         const count = activeVisibleBars(bars.length)
         const cap = periodCap(bars.length)
@@ -859,11 +880,15 @@ function selectMarket(refreshOnly = false) {
         showBar(last)
       }
       redraw()
+      // Options opened during loading offered only "Retry".
+      if (waiting && nav.screen === 'options' && menu.active) openMenu()
     } catch (failure) {
       if (controller.signal.aborted && controller.signal.reason !== 'timeout') return
-      redraw = undefined
-      error.textContent = failure instanceof Error && !controller.signal.aborted
+      // A TypeError is the browser's own "Failed to fetch".
+      error.textContent = failure instanceof Error && !(failure instanceof TypeError) && !controller.signal.aborted
         ? failure.message : 'Check your connection and try again.'
+      // One failed refresh is no reason to take a good chart away.
+      if (redraw) return
       history = message(title, 'Data unavailable · tap for options')
       render(history, 'Fintable unavailable')
       displayQuote()
@@ -883,13 +908,18 @@ function selectMarket(refreshOnly = false) {
     element('fullSymbol').textContent = market
     element('change').textContent = `${percent} in ${label} · ${currentPeriod}`
     element('change').className = change < 0 ? 'loss' : change > 0 ? 'gain' : ''
+    const key = JSON.stringify([market, period, style, count, indicator, bars.length, bars[0].time, bars.at(-1)])
+    if (phoneChart && key === phoneChartKey) return // Keep the user's pan and zoom.
+    phoneChart?.remove()
     phoneChart = plot(element('plot'), bars, label, style, false, count, indicator, period)
+    phoneChartKey = key
   }
   void load()
 }
 
 function setMode(value: string) {
   if (value === 'movers' && !dashboard.statement) value = 'portfolio'
+  g2Voice.stop() // No screen may leave the microphone on behind it.
   nav.dismissOptions()
   menu.close()
   showAlerts(false)
@@ -925,7 +955,7 @@ function setMode(value: string) {
     window.scrollTo(0, 0)
   } else if (mode === 'overview') {
     element('heading').textContent = 'Market overview'
-    overview.start(dashboard.statement?.holdings ?? [])
+    overview.start(dashboard.current.holdings)
   } else if (mode === 'market') selectMarket()
   else if (mode === 'image') {
     render(savedSnapshot ?? message('TradingView snapshot', 'Choose a saved chart image'), 'Static image')
@@ -998,7 +1028,7 @@ file.onchange = () => {
 
 function restoreMarket() {
   try {
-    const saved = JSON.parse(localStorage.getItem('lastChart') || 'null')
+    const saved = JSON.parse(load(chartKey) || 'null')
     if (saved?.provider === 'stock' && typeof saved.market === 'string' && /^[A-Z][A-Z0-9.-]{0,11}$/.test(saved.market)) {
       const minutes = saved.minutes ?? [1, 5, 15, 60, undefined, 1440][saved.interval]
       if (!intervals.includes(minutes)) return
@@ -1037,6 +1067,6 @@ document.addEventListener('visibilitychange', () => {
   // A foreground refresh must not replace the list, chart or menu being viewed.
   if (mode === 'market') selectMarket(true)
   if (mode === 'portfolio') dashboard.start()
-  if (mode === 'overview') overview.start(dashboard.statement?.holdings ?? [])
+  if (mode === 'overview') overview.start(dashboard.current.holdings)
   if (mode === 'movers' && dashboard.statement) movers.start(dashboard.statement)
 })

@@ -85,11 +85,12 @@ async function check() {
     })
 
     await page.goto(process.env.SIGHTLINE_TEST_URL || 'http://127.0.0.1:5201')
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.items?.length)
 
     // 1. No "Quotes & charts" on G2 Home
     assert.equal((await page.evaluate(() => window.items)).includes('Quotes & charts'), false)
-    assert.deepEqual(await page.evaluate(() => window.items), ['Overview', 'Exit…'])
+    assert.deepEqual(await page.evaluate(() => window.items), ['Holdings', 'Overview', 'Exit…'])
 
     // 2. Phone & G2 indicators render distinctly across all 5 zoom levels (6, 12, 24, 36, 48)
     await page.click('[value="market"]')
@@ -163,6 +164,14 @@ async function check() {
     assert.equal(await page.locator('#holdingSymbol').inputValue(), 'PLTR')
     assert.ok(Number(await page.locator('#holdingPrice').inputValue()) > 0)
 
+    // That price belongs to PLTR and must not be saved for another stock.
+    await page.fill('#holdingSymbol', 'AAPL')
+    await page.fill('#holdingQuantity', '10')
+    await page.click('#submitHolding')
+    assert.match(await page.locator('#holdingStatus').textContent(), /price for AAPL/)
+    assert.equal(await page.locator('#holdingPrice').inputValue(), '')
+    await page.fill('#holdingQuantity', '')
+
     // 4. Enable Deepgram voice key (verify memory-only — never written to storage)
     await page.click('#voice summary')
     const secretKey = 'dg_live_secret_110_key'
@@ -210,6 +219,28 @@ async function check() {
     await pushPcmAndFinish('#voiceHolding')
     await page.waitForFunction(() => document.querySelector('#holdingStatus').textContent.includes('Added 5 PLTR'))
     assert.match(await page.locator('#positions').textContent(), /20 × 102\.50 USD/)
+
+    // A stock the app does not know is asked for, not saved under the ticker still in the field.
+    await page.fill('#holdingSymbol', 'AAPL')
+    nextTranscript = 'Add 10 shares of Zorblax at 12'
+    await page.click('#voiceHolding')
+    await page.waitForFunction(() => document.querySelector('#voiceHolding').textContent.includes('Done'))
+    await pushPcmAndFinish('#voiceHolding')
+    await page.waitForFunction(() => /not recognized/i.test(document.querySelector('#holdingStatus').textContent))
+    assert.doesNotMatch(await page.locator('#positions').textContent(), /AAPL/)
+    await page.fill('#holdingSymbol', '')
+    await page.fill('#holdingQuantity', '')
+    await page.fill('#holdingPrice', '')
+
+    // Leaving the page closes the microphone, and the button is ready again.
+    await page.click('[value="overview"]')
+    await page.click('#favoriteVoice')
+    await page.waitForFunction(() => document.querySelector('#favoriteVoice').textContent === 'Done')
+    await page.click('[value="market"]')
+    await page.waitForFunction(() => window.audioControls.at(-1).isOpen === false)
+    await page.click('[value="overview"]')
+    assert.equal(await page.locator('#favoriteVoice').textContent(), 'Voice')
+    assert.equal(await page.locator('#favoriteStatus').textContent(), '')
 
     // 5. Favorites Watchlist: add by search AND add by voice
     await page.click('[value="overview"]')

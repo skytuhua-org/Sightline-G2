@@ -36,6 +36,7 @@ module.exports = async function checkBackPaths({ page, items, choose, back, send
       localStorage.removeItem('lastChart')
     }, count)
     await page.reload()
+    await page.waitForSelector('main:not([inert])')
     await page.waitForFunction(() => window.items?.length)
     await home()
   }
@@ -121,6 +122,8 @@ module.exports = async function checkBackPaths({ page, items, choose, back, send
   await home()
 
   // A failed price fetch and Retry must leave the original parent intact.
+  // Bars viewed within the last minute are reused, so move past that first.
+  await page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 60_000 })
   await page.route('**/prices/MSFT/history?*', route => route.fulfill({ status: 503 }), { times: 1 })
   await choose('Favorites')
   await choose('MSFT')

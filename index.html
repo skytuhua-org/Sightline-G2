@@ -24,7 +24,7 @@
       <span id="device" role="status">G2 not connected</span>
     </div>
   </header>
-  <main id="content">
+  <main id="content" inert>
     <section>
         <div id="mode" role="group" aria-label="View">
           <button value="portfolio" aria-current="true" aria-controls="portfolio">
@@ -148,7 +148,7 @@
                 <li><strong>Other positions CSVs:</strong> May be imported or mapped manually (positions only). Missing cost, currency, or price fields stay unknown.</li>
                 <li><strong>Trade-history estimates:</strong> Recognized layouts for Robinhood, Webull, tastytrade, Firstrade, Moomoo, Questrade, Fidelity, and Schwab. Complete history is required; share counts and average cost are reconstructed, but current prices, cash, totals, and realized P&amp;L are not imported.</li>
                 <li><strong>Limits:</strong> PDF and Excel files are not supported. Save Questrade XLSX files as CSV first. tastytrade, TradeStation, and Moomoo positions are unverified.</li>
-                <li><strong>Privacy:</strong> Files are parsed on this device; portfolio data stays in memory unless “Remember portfolio on this device” is on.</li>
+                <li><strong>Privacy:</strong> Files are parsed on this device; your portfolio is saved only on this phone. Turn off “Remember portfolio on this device” to keep it in memory only.</li>
               </ul>
             </details>
           </div>
@@ -157,7 +157,7 @@
             <button id="importStatement">Import portfolio file</button>
             <button id="clearStatement" hidden>Clear portfolio</button>
           </div>
-          <label id="rememberPortfolioLabel"><input id="rememberPortfolio" type="checkbox"> Remember portfolio on this device</label>
+          <label id="rememberPortfolioLabel"><input id="rememberPortfolio" type="checkbox" checked> Remember portfolio on this device</label>
           <details id="paste">
             <summary>Paste CSV text</summary>
             <label class="field"><span>Portfolio CSV text</span><textarea id="csv" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="Paste CSV from Files…" rows="4"></textarea></label>
@@ -232,6 +232,6 @@
     </aside>
   </main>
   <footer>Estimates only · Not investment advice. US stock prices may be delayed.<br><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™</a> · Copyright (c) 2025 TradingView, Inc. · <a href="https://github.com/skytuhua-org/Sightline-G2/issues" target="_blank" rel="noopener noreferrer">Support</a></footer>
-  <script type="module" src="/src/main.ts"></script>
+  <script type="module" src="/src/boot.ts"></script>
 </body>
 </html>

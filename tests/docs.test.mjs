@@ -15,7 +15,7 @@ test('README preserves the reviewed public privacy wording', () => {
     '| Deepgram API key and voice clips | Key in memory only — forgotten when cleared or the page closes; short mic audio only while you actively record | Deepgram only (`api.deepgram.com`), over encrypted WebSocket |'
   ))
   assert.ok(readme.includes(
-    '| Stock symbols you view or hold | — | Fintable (chart history, overview, movers, price-alert checks, ticker verification), Finnhub (live quotes, if enabled) |'
+    '| Stock symbols you view or hold | — | Fintable (chart history, overview, movers, price-alert checks, ticker verification, default portfolio), Finnhub (live quotes, if enabled) |'
   ))
   assert.ok(readme.includes(
     '| External links you open | — | TradingView chart URLs can include the symbol; GitHub support receives no app data |'
