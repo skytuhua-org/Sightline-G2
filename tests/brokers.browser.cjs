@@ -119,6 +119,11 @@ async function check() {
     assert.equal(await page.locator('#mapping').isHidden(), true)
     assert.equal(await page.locator('#positions .position').count(), 10, 'the default portfolio stays')
 
+    // An old import error is gone after looking at another page.
+    await page.click('[value="overview"]')
+    await page.click('[value="portfolio"]')
+    assert.match(await page.textContent('#portfolioNote'), /^Default portfolio/)
+
     // Invalid UTF-8 broker files fall back to Windows-1252 instead of mojibake.
     const cp1252Csv = Buffer.concat([
       Buffer.from('Symbol,Description,Quantity,Price,Market Value\nAAPL,Apple ', 'ascii'),

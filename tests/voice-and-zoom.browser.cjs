@@ -170,6 +170,7 @@ async function check() {
     await page.click('#submitHolding')
     assert.match(await page.locator('#holdingStatus').textContent(), /price for AAPL/)
     assert.equal(await page.locator('#holdingPrice').inputValue(), '')
+    await page.fill('#holdingQuantity', '')
 
     // 4. Enable Deepgram voice key (verify memory-only — never written to storage)
     await page.click('#voice summary')

@@ -125,3 +125,13 @@ test('with a Finnhub key, alerts use the live price', async t => {
   assert.equal(alerts.length, 1)
   assert.equal(alerts[0].price, 100.5)
 })
+
+test('a refused Finnhub request falls back to the public price', async t => {
+  const { setKey } = await import('../src/live.ts')
+  setKey('refused-key')
+  t.after(() => setKey(''))
+  const { alerts } = setup(t, [stock], async url =>
+    new URL(url).hostname === 'finnhub.io' ? new Response('', { status: 429 }) : quote(url))
+  await setImmediate()
+  assert.equal(alerts.length, 1)
+})

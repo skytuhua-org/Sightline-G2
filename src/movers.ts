@@ -91,7 +91,8 @@ export async function loadMovers(portfolio: Portfolio, signal: AbortSignal, prev
   }
   await Promise.all([worker(), worker()])
   signal.throwIfAborted()
-  if (batch && failed.length === batch) throw Error('Could not reach daily prices. Check your connection and retry.')
+  // A second failure of the same stock means the feed lacks it, not that the network is down.
+  if (batch > again.length && failed.length === batch) throw Error('Could not reach daily prices. Check your connection and retry.')
   rows.sort((a, b) => Math.abs(b.percent) - Math.abs(a.percent) || a.holding.symbol.localeCompare(b.holding.symbol))
   // Try each failure once more, so a rate limit does not drop a stock for good.
   const retry = failed.filter(symbol => !again.includes(symbol))

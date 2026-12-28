@@ -192,7 +192,10 @@ export function watch(symbols: string[], update: Update) {
           prices.set(s, { last: p, time: t, previous: today ? prior.previous : null })
           dirty = true
           // A new day has a new previous close, so ask for it again.
-          if (!today && seeded.delete(s)) resumePolling()
+          if (!today && seeded.delete(s)) {
+            polls = 0
+            resumePolling()
+          }
         }
       } catch { /* Ignore malformed messages. */ }
     }
@@ -226,7 +229,6 @@ export function watch(symbols: string[], update: Update) {
     try {
       const response = await requestQuote(symbol, controller.signal)
       if (stopped || suspended) return
-      failures = 0
       if (response.status === 401) {
         key = ''
         stop()
@@ -243,6 +245,7 @@ export function watch(symbols: string[], update: Update) {
         status = ''
       } else {
         if (!response.ok) throw Error()
+        failures = 0
         const price = readPrice(await response.json())
         if (stopped || suspended) return
         const prior = prices.get(symbol)

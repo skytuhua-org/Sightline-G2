@@ -86,6 +86,8 @@ let savedSnapshot: HTMLCanvasElement | undefined
 let lastSymbol: string | undefined
 let lastClosePrice: number | undefined
 let redraw: (() => void) | undefined
+// The view built from downloaded bars, shown again when a live price goes stale.
+let history: GlassView | undefined
 type GlassView = HTMLCanvasElement | MenuPage
 let lastFrame: GlassView | undefined
 let glassesFrame: HTMLCanvasElement | undefined
@@ -456,11 +458,12 @@ const g2Voice = createG2VoiceFlows({
   }
 })
 
-let listedPrices = false
+let listedPrices = 0
+function pricedHoldings() { return dashboard.current.holdings.filter(holding => holding.value !== null).length }
 function openHoldings(offset = 0) {
   const data = dashboard.current
   if (!data.holdings.length) return goBack()
-  listedPrices = data.holdings.some(holding => holding.value !== null)
+  listedPrices = pricedHoldings()
   const measure = dashboard.statement ? 'Unrealized P&L' : 'Day change'
   const options: Choice[] = data.holdings.map(holding => {
     const pnl = (dashboard.statement ? holding.unrealized : holding.daily)?.toLocaleString('en-US', { signDisplay: 'exceptZero', maximumFractionDigits: 2 }) ?? '—'
@@ -723,8 +726,8 @@ function render(frame: HTMLCanvasElement | undefined, status: string, marketChar
     // Home can be reached from the phone while a quote is still on the glasses, so always draw it.
     if (nav.screen === 'home') showHome()
     // A redrawn list puts the highlight back on its first row, and the next tap would open
-    // the wrong holding. Prices update when the list is reopened, except when it had none.
-    if (nav.screen === 'holdings' && menu.active && !listedPrices) openHoldings(nav.offset)
+    // the wrong holding. Prices update when the list is reopened, except for rows that had none.
+    if (nav.screen === 'holdings' && menu.active && pricedHoldings() > listedPrices) openHoldings(nav.offset)
     return
   }
   if (lastFrame && !menu.active) showOnGlasses(lastFrame)
@@ -763,7 +766,7 @@ function selectMarket(refreshOnly = false) {
   showAlerts(false)
   // Coming back to the phone refreshes the bars behind the view that is already up.
   const keep = refreshOnly && !!redraw
-  if (!keep) redraw = undefined
+  if (!keep) redraw = history = undefined
   cancelMarket()
   searchStatus.textContent = ''
   const holding = selected?.holding
@@ -798,7 +801,6 @@ function selectMarket(refreshOnly = false) {
   }, 120)
   const controller = new AbortController()
   request = controller
-  let history: GlassView | undefined
   let latest: Price | undefined
   const banner = element('liveQuote')
   function displayQuote() {

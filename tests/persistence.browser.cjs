@@ -12,7 +12,7 @@ async function check() {
   const errors = []
 
   // One run of the app. `phone` is what the Even app keeps between runs.
-  async function launch(phone, { webview = {}, hostDelay = 0, writes = true, reads = true } = {}) {
+  async function launch(phone, { webview = {}, hostDelay = 0, writes = true, reads = true, pages = true } = {}) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true })
     const page = await context.newPage()
     page.setDefaultTimeout(8000)
@@ -22,12 +22,13 @@ async function check() {
       if (writes) phone.set(key, value)
       return writes
     })
-    await page.addInitScript(({ webview, hostDelay }) => {
+    await page.addInitScript(({ webview, hostDelay, pages }) => {
       for (const [key, value] of Object.entries(webview)) localStorage.setItem(key, value)
       const host = {
         async callHandler(_, request) {
           const { method, data } = JSON.parse(request)
           if (method.endsWith('LocalStorage')) return window.phoneStorage(method, data)
+          if (!pages) return new Promise(() => {})
           if (method === 'createStartUpPageContainer' || method === 'rebuildPageContainer') {
             window.g2Texts = (data.textObject ?? []).map(part => part.content).join(' ')
             window.g2Items = data.listObject?.[0]?.itemContainer?.itemName ?? []
@@ -37,7 +38,7 @@ async function check() {
       }
       setTimeout(() => { window.flutter_inappwebview = host }, hostDelay)
       if (!hostDelay) window.flutter_inappwebview = host
-    }, { webview, hostDelay })
+    }, { webview, hostDelay, pages })
     await page.route(/^https:/, route => {
       const target = new URL(route.request().url())
       if (target.hostname !== 'fintable.io') return route.abort()
@@ -181,6 +182,28 @@ async function check() {
     await app.page.click('#favorite')
     await app.page.waitForTimeout(200)
     assert.match(unreadable.get('sightline.favorites'), /AMD/)
+    await app.quit()
+
+    // An import made in such a session is newer than the unread portfolio, so it must win next time.
+    const slow = new Map([['sightline.portfolio.v1', saved]])
+    app = await launch(slow, { reads: false })
+    assert.match(await app.note(), /could not be read/i)
+    await app.importCsv()
+    await app.sees('COST')
+    const webview = await app.page.evaluate(() => ({ ...localStorage }))
+    await app.quit()
+    app = await launch(slow, { webview })
+    await app.sees('COST')
+    await until(() => slow.get('sightline.portfolio.v1').includes('COST'), 'the import to reach the phone app')
+    await app.quit()
+
+    // Glasses that stop answering must not hold up saving.
+    const stuck = new Map()
+    app = await launch(stuck, { pages: false })
+    await app.importCsv()
+    await app.sees('PLTR')
+    await until(() => /PLTR/.test(stuck.get('sightline.portfolio.v1') ?? ''), 'the import to be saved past stuck glasses')
+    await app.page.waitForFunction(() => !/Saving/.test(document.querySelector('#portfolioNote').textContent))
     await app.quit()
 
     assert.deepEqual(errors, [])

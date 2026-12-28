@@ -84,6 +84,9 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
     if (filled.symbol && filled.symbol !== symbol && priceInput!.value === filled.price) priceInput!.value = ''
   }
 
+  function forgetFilled() { filled = { symbol: '', price: '' } }
+  priceInput.addEventListener('input', forgetFilled)
+
   const autocomplete = bindStockAutocomplete(symbolInput, suggestions, entry => {
     symbolInput.value = entry.symbol
     dropOtherPrice(entry.symbol)
@@ -142,6 +145,7 @@ export function mountPortfolioAdd(options: PortfolioAddOptions) {
     symbolInput!.value = ''
     qtyInput!.value = ''
     priceInput!.value = ''
+    forgetFilled()
     autocomplete.hide()
     holdingStatus!.textContent = `Added ${qty} ${symbol} at $${price.toFixed(2)}.`
     return true

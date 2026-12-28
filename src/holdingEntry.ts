@@ -183,7 +183,11 @@ export function removeHolding(current: Portfolio, symbol: string, index?: number
   if (!remaining.length && current.source?.broker === 'manual' && !current.cash) return undefined
 
   // There is no exchange rate here, so a total that included another currency becomes unknown.
-  if (removed.currency !== current.currency) return { ...current, holdings: remaining, net: null, unrealized: null }
+  // A row typed in by hand never changed the totals of such an account, so they still hold.
+  if (removed.currency !== current.currency) {
+    const typed = removed.average === removed.price && removed.unrealized === 0
+    return { ...current, holdings: remaining, ...(typed ? {} : { net: null, unrealized: null }) }
+  }
   const isManual = current.source?.broker === 'manual'
   const removedValue = removed.value ?? 0
   const net = (isManual ? totalValue(remaining, current.cash) : undefined)

@@ -357,3 +357,15 @@ test('a typed-in purchase price is not used as the starting market price', async
     assert.equal(Math.round(rows[0].percent), 10)
   }
 })
+
+test('a stock the feed never covers does not leave Movers asking to retry', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    const symbol = new URL(url).pathname.split('/').at(-2)
+    return symbol === 'NOPE' ? new Response('', { status: 404 }) : history(symbol, 110)
+  })
+  const portfolio = { period: 'May 5, 2025', holdings: ['AMD', 'NOPE'].map(symbol => ({ ...stock, symbol })) }
+  const first = await loadMovers(portfolio, signal)
+  const second = await loadMovers(portfolio, signal, first)
+  assert.equal(second.rows.length, 1)
+  assert.equal(second.more, false)
+})

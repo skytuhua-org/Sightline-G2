@@ -34,6 +34,8 @@ test('a typed ticker is never swapped for a different company', () => {
   assert.equal(typedSymbol('Apple', searchStocks('Apple')[0]), 'AAPL')
   assert.equal(typedSymbol('palanti', searchStocks('palanti')[0]), 'PLTR')
   assert.equal(typedSymbol('brk.b', searchStocks('brk.b')[0]), 'BRK.B')
+  assert.equal(typedSymbol('Home', searchStocks('Home')[0]), 'HD')
+  assert.equal(typedSymbol('PALO', searchStocks('PALO')[0]), 'PANW')
 })
 
 test('a capital letter inside a name is not a ticker', () => {

@@ -108,7 +108,8 @@ export function mountAlerts(root: HTMLElement, notify: (alert: PriceAlert) => vo
 
   function save(next: Target[]) {
     let stored = true
-    store(alertsKey, JSON.stringify(next), () => {
+    store(alertsKey, JSON.stringify(next), ok => {
+      if (ok) return
       stored = false
       status.textContent = 'Could not save alerts. Check phone storage and try again.'
     })
@@ -156,21 +157,20 @@ export function mountAlerts(root: HTMLElement, notify: (alert: PriceAlert) => vo
   async function check(instrument: Instrument, snapshot: Target[], signal: AbortSignal) {
     const { provider, symbol } = instrument
     const id = key(instrument)
-    let bars: Pick<Candle, 'time' | 'high' | 'low' | 'close'>[]
+    const bars: Pick<Candle, 'time' | 'high' | 'low' | 'close'>[] = []
+    const live = enabled() ? await latestPrice(symbol, signal).catch(() => undefined) : undefined
+    if (live) bars.push({ time: live.time / 1000 as Candle['time'], high: live.last, low: live.last, close: live.last })
     try {
-      if (enabled()) {
-        const { last, time } = await latestPrice(symbol, signal)
-        bars = [{ time: time / 1000 as Candle['time'], high: last, low: last, close: last }]
-      } else {
-        // Only today can trigger an alert, so do not search back through closed days.
-        ({ bars } = await stockHistory(symbol, 1, signal, 1))
-      }
-      const bar = bars.at(-1)!
-      const age = Date.now() - bar.time * 1000
+      // Only today can trigger an alert, so do not search back through closed days.
+      const recent = (await stockHistory(symbol, 1, signal, 1)).bars
+      const age = Date.now() - recent.at(-1)!.time * 1000
       if (age < 0 || age > 150_000) throw Error('Stale price')
+      bars.unshift(...recent)
     } catch {
-      if (request?.signal === signal && targets.some(item => key(item) === id)) unavailable.add(id)
-      return
+      if (!live) {
+        if (request?.signal === signal && targets.some(item => key(item) === id)) unavailable.add(id)
+        return
+      }
     }
     if (signal.aborted || document.hidden) return
     unavailable.delete(id)

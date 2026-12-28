@@ -183,6 +183,13 @@ test('totals never add different currencies together', () => {
   assert.equal(upsertHolding(euro, { symbol: 'AAPL', quantity: 1, price: 200 }).net, null)
 })
 
+test('adding and removing a US stock leaves a foreign account total alone', () => {
+  const euro = account([position('SAP', 'EUR', 10, 200, 150)], { currency: 'EUR', net: 10000, unrealized: 500 })
+  const back = removeHolding(upsertHolding(euro, { symbol: 'AAPL', quantity: 1, price: 200 }), 'AAPL')
+  assert.equal(back.net, 10000)
+  assert.equal(back.unrealized, 500)
+})
+
 test('removing a position removes only that row', () => {
   const dual = account([position('SHOP', 'CAD', 10, 150, 100), position('SHOP', 'USD', 20, 110, 100)])
   assert.deepEqual(removeHolding(dual, 'SHOP', 1).holdings.map(row => row.currency), ['CAD'])

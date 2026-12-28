@@ -32,6 +32,7 @@ async function check() {
             return true
           }
           if (/PageContainer|Upgrade|ImageRaw/.test(method)) window.sends++
+          if (method === 'textContainerUpgrade') window.texts += ' ' + data.content
           if (method === 'createStartUpPageContainer' || method === 'rebuildPageContainer') {
             window.rebuilds = (window.rebuilds ?? 0) + 1
             window.items = data.listObject?.[0]?.itemContainer.itemName ?? []
@@ -44,12 +45,14 @@ async function check() {
     let stream
     let historyDelay = 0
     let historyFails = false
+    let quoteAge = 0
     await page.routeWebSocket('wss://ws.finnhub.io/**', ws => { stream = ws })
     await page.routeWebSocket('wss://api.deepgram.com/**', () => {})
     await page.route(/^https:/, async route => {
       const url = new URL(route.request().url())
       if (url.hostname === 'finnhub.io') {
-        return route.fulfill({ json: { c: 120, pc: 118, t: Math.floor(Date.now() / 1000) } })
+        const now = await page.evaluate(() => Date.now())
+        return route.fulfill({ json: { c: 120, pc: 118, t: Math.floor(now / 1000) - quoteAge } }).catch(() => {})
       }
       const symbol = url.pathname.split('/')[4]
       if (!url.pathname.endsWith('/history')) {
@@ -138,7 +141,7 @@ async function check() {
     const rebuilds = await page.evaluate(() => window.rebuilds)
     const rows = await page.evaluateHandle(() => [...document.querySelectorAll('#positions .position')])
     await page.locator('#positions .position').nth(1).locator('> button').focus()
-    stream.send(JSON.stringify({ type: 'trade', data: [{ s: 'AMD', p: 150, t: Date.now() }] }))
+    stream.send(JSON.stringify({ type: 'trade', data: [{ s: 'AMD', p: 150, t: await page.evaluate(() => Date.now()) }] }))
     await page.waitForFunction(() => document.querySelector('#positions').textContent.includes('750.00'))
     assert.equal(await page.evaluate(() => window.rebuilds), rebuilds)
     // On the phone only the row that moved is replaced.
@@ -150,6 +153,24 @@ async function check() {
     await shows('AMD')
     assert.match((await items())[1], /\$750/, 'reopening the list shows the new price')
     await back()
+
+    // A live price that has gone stale gives way to the downloaded bars, even when a refresh fails.
+    await choose('Holdings')
+    await shows('MSFT')
+    await choose('MSFT')
+    await page.waitForFunction(() => /FINNHUB/i.test(window.texts))
+    historyFails = true
+    quoteAge = 4000
+    await setHidden(true)
+    await page.clock.fastForward(3_600_000)
+    await setHidden(false)
+    await page.waitForFunction(() => window.texts.includes('MSFT') && !/FINNHUB/i.test(window.texts), undefined, { timeout: 15000 })
+    historyFails = false
+    quoteAge = 0
+    await back()
+    await shows('MSFT')
+    await back()
+    await shows('Exit…')
 
     // Double tap while the microphone is still opening cancels voice for good.
     await page.click('#voice summary')

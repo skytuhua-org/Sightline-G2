@@ -108,8 +108,11 @@ export function matchMarketSpan(transcript: string): MarketMatch | undefined {
 }
 
 // A short code is taken as typed. "WM" is Waste Management, never a guess at Walmart.
-export function typedSymbol(raw: string, suggestion?: { symbol: string }) {
-  const exact = /^[A-Z]{1,5}(?:[. -][A-Z])?$/i.test(raw.trim()) ? normalizeTicker(raw) : undefined
+export function typedSymbol(raw: string, suggestion?: { symbol: string, name: string }) {
+  const typed = raw.trim()
+  // "Home" is a word in Home Depot, not the HOME ticker.
+  const named = typed.length > 3 && canonicalPhrase(suggestion?.name ?? '').split(' ').includes(typed.toLowerCase())
+  const exact = !named && /^[A-Z]{1,5}(?:[. -][A-Z])?$/i.test(typed) ? normalizeTicker(raw) : undefined
   return findMarket(raw) ?? exact ?? suggestion?.symbol ?? normalizeTicker(raw)
 }
 

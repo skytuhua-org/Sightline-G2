@@ -519,11 +519,12 @@ test('a symbol the key does not cover does not stop the others', async t => {
   assert.equal(latest.get('MSFT').last, 100)
 })
 
-test('failed requests back off up to a minute', async t => {
+for (const [kind, reply] of [['offline', async () => { throw Error('offline') }], ['server error', async () => new Response('', { status: 500 })]])
+test('failed requests back off up to a minute: ' + kind, async t => {
   const browser = fakeBrowser(t)
-  setKey('offline-key')
+  setKey(kind)
   t.after(() => setKey(''))
-  t.mock.method(globalThis, 'fetch', async () => { throw Error('offline') })
+  t.mock.method(globalThis, 'fetch', reply)
   watch(['AAPL', 'MSFT'], () => {})
   const delays = []
   for (let i = 0; i < 8; i++) {

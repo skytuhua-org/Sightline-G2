@@ -73,7 +73,8 @@ export function createFavorites() {
 
   function save() {
     persistent = true
-    store(favoritesKey, JSON.stringify(items), () => {
+    store(favoritesKey, JSON.stringify(items), ok => {
+      if (ok) return
       persistent = false
       changed?.()
     })

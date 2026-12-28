@@ -27,8 +27,9 @@ export async function boundedTransport<T>(call: Promise<T>, label: string, lateS
 
 // Even warns that a storage call overlapping a page or image send can drop the G2 connection.
 let last: Promise<unknown> = Promise.resolve()
-export function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
-  const result = last.then(run)
-  last = result.catch(() => {})
+export function oneAtATime<T>(run: () => Promise<T>, patience?: number): Promise<T> {
+  const turn = patience === undefined ? last : Promise.race([last, new Promise(resolve => setTimeout(resolve, patience))])
+  const result = turn.then(run)
+  last = Promise.allSettled([last, result])
   return result
 }

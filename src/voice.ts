@@ -334,6 +334,21 @@ export interface VoiceCaptureSession {
   cancel: () => void
 }
 
+// A host that never answers must not leave the button waiting for good.
+function openMicrophone(bridge: NonNullable<VoiceCaptureOptions['bridge']>, source: AudioInputSource) {
+  return new Promise<boolean>((resolve, reject) => {
+    let late = false
+    const timer = setTimeout(() => {
+      late = true
+      reject(Error('The microphone did not respond. Try again.'))
+    }, maxCaptureMs)
+    bridge.audioControl(true, source).then(opened => {
+      if (late && opened && !latestCapture) void bridge.audioControl(false).catch(() => false)
+      resolve(opened)
+    }, reject).finally(() => clearTimeout(timer))
+  })
+}
+
 export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Promise<VoiceCaptureSession> {
   if (!apiKey) throw Error('Enter your Deepgram API key first.')
   stopVoice()
@@ -372,10 +387,10 @@ export async function startVoiceCapture(options: VoiceCaptureOptions = {}): Prom
       pushAudio(audio.audioPcm, audio.audioPcm.byteLength)
     })
     try {
-      let opened = await bridge.audioControl(true, inputSource)
+      let opened = await openMicrophone(bridge, inputSource)
       if (!opened && mode === 'auto' && capture === captureStops) {
         inputSource = 'phone' as AudioInputSource
-        opened = await bridge.audioControl(true, inputSource)
+        opened = await openMicrophone(bridge, inputSource)
       }
       if (!opened && capture === captureStops) throw Error('Microphone unavailable. Check Even Hub microphone permission.')
     } catch (error) {

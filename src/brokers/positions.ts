@@ -276,7 +276,7 @@ function parsePositions(table: Table, columns: PositionColumns, spec: PositionSp
   const inputRows = rowsWithoutProvenRepeatedHeaders(table, columns)
   const kinds = table.headers.flatMap((header, index) =>
     /^(type|side|action|trans code|transaction ?type)$/.test(canon(header)) ? [index] : [])
-  if (inputRows.some(row => kinds.some(index => /^(buy|bought|sell|sold|short)\b/i.test(cell(row, index))))) {
+  if (inputRows.some(row => kinds.some(index => /^(buy|bought|sell|sold|short)\b(?![- ]term)/i.test(cell(row, index))))) {
     throw Error('This looks like a trade history or has short positions. Export a positions CSV instead.')
   }
   for (const original of inputRows) {

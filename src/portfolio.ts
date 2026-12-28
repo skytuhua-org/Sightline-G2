@@ -8,7 +8,7 @@ import { chartSymbol, hasUSChart, type Amount, type Holding, type Portfolio } fr
 import { parseMappedPositionsCsv, UnknownBrokerCsvError, type ColumnMapping } from './brokers.ts'
 import { removeHolding, upsertHolding, type HoldingInput } from './holdingEntry.ts'
 import { mountPortfolioAdd } from './portfolioAdd.ts'
-import { load, portfolioKey, rememberKey, save } from './storage.ts'
+import { load, portfolioKey, rememberKey, save, unread } from './storage.ts'
 import {
   hasOle2CompoundFileSignature, hasZipArchiveSignature, labelFlexPortfolio, parseCsvImport, portfolioContext,
   portfolioForStorage, suggestedMapping, validateStoredPortfolioDetailed
@@ -130,15 +130,17 @@ export function portfolio(
     remember.checked = load(rememberKey) !== 'off'
     const stored = validateStoredPortfolioDetailed(JSON.parse(storedText || 'null'))
     statement = stored.portfolio
-    if (storedText !== null && !statement) save(portfolioKey, null)
+    if (storedText !== null && !statement && !unread()) save(portfolioKey, null)
     if (stored.droppedHoldings) storageNotice = 'Some saved positions could not be restored.'
   } catch {
-    save(portfolioKey, null)
+    if (!unread()) save(portfolioKey, null)
   }
+  if (unread() && !statement) storageNotice = 'Your saved portfolio could not be read. Close and reopen Sightline.'
   function persist() {
-    storageNotice = ''
-    const failed = () => {
-      storageNotice = remember.checked && statement
+    storageNotice = 'Saving…'
+    let dropped = ''
+    const done = (ok: boolean) => {
+      storageNotice = ok ? dropped : remember.checked && statement
         ? 'Open in memory, but not saved on this device.'
         : 'Portfolio storage could not be updated on this device.'
       if (current) note.textContent = noteFor(current)
@@ -147,11 +149,14 @@ export function portfolio(
     try {
       if (remember.checked && statement) {
         const clean = portfolioForStorage(statement)
-        if (clean.holdings.length < statement.holdings.length) storageNotice = 'Some positions could not be saved.'
+        if (clean.holdings.length < statement.holdings.length) dropped = 'Some positions could not be saved.'
         text = JSON.stringify(clean)
       }
-    } catch { failed() }
-    save(portfolioKey, text, failed)
+    } catch {
+      save(portfolioKey, null)
+      return done(false)
+    }
+    save(portfolioKey, text, done)
   }
   function noteFor(data: Portfolio) {
     if (importError) return importError
@@ -401,6 +406,7 @@ export function portfolio(
   }
 
   function stop() {
+    importError = ''
     resetClearConfirmation()
     addController.cancelActiveVoice()
     priceKey.value = ''
